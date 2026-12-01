@@ -12,7 +12,7 @@ import java.time.Instant
 // deposits) can each freely insert their own rows without ever conflicting.
 @Entity(
     tableName = "piggy_bank_entries",
-    indices = [Index("userId"), Index("updatedAt"), Index("transactionId")],
+    indices = [Index("userId"), Index("updatedAt"), Index("transactionId"), Index("goalId")],
 )
 data class PiggyBankEntryEntity(
     @PrimaryKey val id: String,
@@ -23,6 +23,9 @@ data class PiggyBankEntryEntity(
     // caused (or, for a reversal, whose deletion undid) this withdrawal. Null for
     // server-deposited entries, which have no single transaction behind them.
     val transactionId: String? = null,
+    // Which goal compartment of the Kumbara this row belongs to. Null = the Kumbara's
+    // free (unallocated) part. A goal's saved amount is SUM(amount) over its rows.
+    val goalId: String? = null,
     val createdAt: Instant,
     val updatedAt: Instant,
 )

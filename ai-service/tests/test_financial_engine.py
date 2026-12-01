@@ -30,8 +30,10 @@ def weeks_before(n: int) -> date:
 
 
 class FakeGateway:
-    def __init__(self, transactions: list[dict]) -> None:
+    def __init__(self, transactions: list[dict], goals=None, goal_balances=None) -> None:
         self._transactions = transactions
+        self._goals = goals or []
+        self._goal_balances = goal_balances or {}
 
     def fetch_transactions(self, user_id, from_date, to_date):
         return [t for t in self._transactions if from_date <= t["occurred_at"] <= to_date]
@@ -43,7 +45,10 @@ class FakeGateway:
         return 0.0
 
     def fetch_active_goals(self, user_id):
-        return []
+        return self._goals
+
+    def fetch_goal_balances(self, user_id):
+        return self._goal_balances
 
 
 PROFILE = {"reference_type": "limit", "reference_amount": 20_000.0}
@@ -128,6 +133,25 @@ class BudgetStatusTest(unittest.TestCase):
         # Week ends 29 Nov; with a payday on the 15th the period started 15 Nov.
         self.assertEqual(calls, [(date(2026, 11, 15), WEEK_END)])
         self.assertAlmostEqual(facts.budget_status.pct_used, 25)
+
+
+class GoalSnapshotTest(unittest.TestCase):
+    GOALS = [
+        {"id": "g1", "name": "Tatil", "target_amount": 10_000.0, "current_amount": 2_000.0, "target_date": "2027-06-01"},
+        {"id": "g2", "name": "Laptop", "target_amount": 40_000.0, "current_amount": 5_000.0, "target_date": "2027-09-01"},
+    ]
+
+    def test_saved_amount_comes_from_the_goal_compartment(self):
+        gw = FakeGateway([], goals=self.GOALS, goal_balances={"g1": 3_500.0, "g2": 5_000.0})
+        snaps = FinancialEngine(gw).compute_facts("u1", PROFILE, WEEK_START, WEEK_END).goals_snapshot
+        self.assertEqual(snaps[0].current_amount, 3_500.0)
+        self.assertAlmostEqual(snaps[0].pct_complete, 35.0)
+
+    def test_unmigrated_goal_falls_back_to_legacy_amount(self):
+        gw = FakeGateway([], goals=self.GOALS, goal_balances={"g1": 3_500.0})
+        snaps = FinancialEngine(gw).compute_facts("u1", PROFILE, WEEK_START, WEEK_END).goals_snapshot
+        self.assertEqual(snaps[1].current_amount, 5_000.0)
+
 
 if __name__ == "__main__":
     unittest.main()

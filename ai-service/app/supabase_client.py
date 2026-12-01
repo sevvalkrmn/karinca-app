@@ -49,13 +49,28 @@ class SupabaseGateway:
     def fetch_active_goals(self, user_id: str) -> list[dict]:
         return (
             self._client.table("goals")
-            .select("name, target_amount, current_amount, target_date")
+            .select("id, name, target_amount, current_amount, target_date")
             .eq("user_id", user_id)
             .is_("deleted_at", "null")
             .is_("completed_at", "null")
             .execute()
             .data
         )
+
+    def fetch_goal_balances(self, user_id: str) -> dict[str, float]:
+        """goal_id -> saved amount: the sum of the goal's Kumbara compartment rows."""
+        rows = (
+            self._client.table("piggy_bank_entries")
+            .select("goal_id, amount")
+            .eq("user_id", user_id)
+            .not_.is_("goal_id", "null")
+            .execute()
+            .data
+        )
+        balances: dict[str, float] = {}
+        for row in rows:
+            balances[row["goal_id"]] = balances.get(row["goal_id"], 0.0) + float(row["amount"])
+        return balances
 
     def fetch_existing_report_id(self, user_id: str, week_start_iso: str) -> str | None:
         rows = (

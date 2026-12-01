@@ -117,7 +117,12 @@ class SyncWorker @AssistedInject constructor(
                     }
                     SyncTable.PIGGY_BANK_ENTRIES.remoteName -> {
                         val row = piggyBankEntryDao.get(entry.entityId) ?: continue
-                        postgrest.from(SyncTable.PIGGY_BANK_ENTRIES.remoteName).upsert(row.toDto())
+                        // The ledger is immutable (no UPDATE policy), and some ids are
+                        // deterministic (e.g. a goal's legacy-amount migration, which two
+                        // devices may both write): an id the server already has is skipped.
+                        postgrest.from(SyncTable.PIGGY_BANK_ENTRIES.remoteName).upsert(row.toDto()) {
+                            ignoreDuplicates = true
+                        }
                     }
                     SyncTable.RECURRING_PAYMENTS.remoteName -> {
                         val row = recurringPaymentDao.get(entry.entityId) ?: continue

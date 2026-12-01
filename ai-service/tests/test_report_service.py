@@ -31,6 +31,9 @@ class FakeGateway:
     def fetch_active_goals(self, user_id):
         return []
 
+    def fetch_goal_balances(self, user_id):
+        return {}
+
     def fetch_existing_report_id(self, user_id, week_start):
         return None
 

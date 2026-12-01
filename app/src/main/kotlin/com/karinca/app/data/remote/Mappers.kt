@@ -192,6 +192,7 @@ fun PiggyBankEntryDto.toEntity() = PiggyBankEntryEntity(
     amount = amount,
     reason = PiggyBankEntryReason.fromValue(reason),
     transactionId = transactionId,
+    goalId = goalId,
     createdAt = parseInstant(createdAt),
     updatedAt = parseInstant(updatedAt),
 )
@@ -202,6 +203,7 @@ fun PiggyBankEntryEntity.toDto() = PiggyBankEntryDto(
     amount = amount,
     reason = reason.value,
     transactionId = transactionId,
+    goalId = goalId,
     createdAt = createdAt.toString(),
     updatedAt = updatedAt.toString(),
 )

@@ -11,6 +11,7 @@ import com.karinca.app.data.sync.SyncTable
 import com.karinca.app.domain.MoneyMath
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import java.time.Instant
 import java.util.UUID
 import javax.inject.Inject
@@ -26,8 +27,20 @@ class PiggyBankRepository @Inject constructor(
 
     fun observeManualDepositTotal(userId: String): Flow<Double> = piggyBankEntryDao.observeManualDepositTotal(userId)
 
-    // MoneyMath.unreservedBalance, read once: total money minus the Kumbara — what goal
-    // reservations and everyday spending share.
+    // The Kumbara minus its goal compartments — the only part an overspend may draw on.
+    fun observeFreeBalance(userId: String): Flow<Double> = piggyBankEntryDao.observeFreeBalance(userId)
+
+    suspend fun freeBalance(userId: String): Double = piggyBankEntryDao.observeFreeBalance(userId).first()
+
+    // goalId → saved amount (real money in that goal's compartment). Goals with no rows
+    // yet are simply absent: read a missing key as 0.
+    fun observeGoalBalances(userId: String): Flow<Map<String, Double>> =
+        piggyBankEntryDao.observeGoalBalances(userId).map { rows -> rows.associate { it.goalId to it.saved } }
+
+    suspend fun goalBalance(goalId: String): Double = piggyBankEntryDao.goalBalance(goalId)
+
+    // MoneyMath.unreservedBalance, read once: total money minus the Kumbara (goal
+    // compartments included) — i.e. today's "Harcanabilir".
     suspend fun unreservedBalance(userId: String, transactionBalance: Double): Double =
         MoneyMath.unreservedBalance(
             transactionBalance = transactionBalance,
@@ -46,7 +59,8 @@ class PiggyBankRepository @Inject constructor(
     // amount regardless of what the Kumbara can cover. Tagged with transactionId so
     // deleting that transaction can find and reverse it later.
     suspend fun recordOverspendWithdrawal(userId: String, overage: Double, transactionId: String) {
-        val currentBalance = piggyBankEntryDao.observeBalance(userId).first()
+        // Free part only: money the user put into a goal is never spent automatically.
+        val currentBalance = piggyBankEntryDao.observeFreeBalance(userId).first()
         val amountToWithdraw = minOf(overage, currentBalance).coerceAtLeast(0.0)
         if (amountToWithdraw <= 0.0) return
 
@@ -73,14 +87,48 @@ class PiggyBankRepository @Inject constructor(
         insertEntry(userId, -withdrawal.amount, PiggyBankEntryReason.OVERSPEND_REVERSAL, transactionId)
     }
 
-    private suspend fun insertEntry(userId: String, amount: Double, reason: PiggyBankEntryReason, transactionId: String?) {
+    // ---- Goal compartments ----
+    // Callers (GoalRepository) validate amounts and wrap multi-row moves in one DB
+    // transaction; these only append ledger rows. All amounts are positive here.
+
+    // Spendable money → goal.
+    suspend fun depositToGoal(userId: String, goalId: String, amount: Double, entryId: String = UUID.randomUUID().toString()) {
+        insertEntry(userId, amount, PiggyBankEntryReason.GOAL_DEPOSIT, transactionId = null, goalId = goalId, id = entryId)
+    }
+
+    // Goal → spendable money.
+    suspend fun releaseFromGoal(userId: String, goalId: String, amount: Double) {
+        insertEntry(userId, -amount, PiggyBankEntryReason.GOAL_RELEASE, transactionId = null, goalId = goalId)
+    }
+
+    // Free Kumbara → goal (fromGoal = false), or goal → free Kumbara (fromGoal = true).
+    // A balanced pair, so the Kumbara total doesn't move.
+    suspend fun transferBetweenKumbaraAndGoal(userId: String, goalId: String, amount: Double, fromGoal: Boolean) {
+        val toGoal = if (fromGoal) -amount else amount
+        db.withTransaction {
+            insertEntry(userId, -toGoal, PiggyBankEntryReason.GOAL_TRANSFER, transactionId = null, goalId = null)
+            insertEntry(userId, toGoal, PiggyBankEntryReason.GOAL_TRANSFER, transactionId = null, goalId = goalId)
+        }
+    }
+
+    suspend fun entryExists(id: String): Boolean = piggyBankEntryDao.get(id) != null
+
+    private suspend fun insertEntry(
+        userId: String,
+        amount: Double,
+        reason: PiggyBankEntryReason,
+        transactionId: String?,
+        goalId: String? = null,
+        id: String = UUID.randomUUID().toString(),
+    ) {
         val now = Instant.now()
         val entity = PiggyBankEntryEntity(
-            id = UUID.randomUUID().toString(),
+            id = id,
             userId = userId,
             amount = amount,
             reason = reason,
             transactionId = transactionId,
+            goalId = goalId,
             createdAt = now,
             updatedAt = now,
         )

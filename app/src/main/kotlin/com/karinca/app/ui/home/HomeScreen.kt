@@ -42,7 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.karinca.app.data.local.CategoryKind
-import com.karinca.app.data.local.entity.GoalEntity
+import com.karinca.app.ui.goals.GoalCardState
 import com.karinca.app.ui.categories.categoryIcon
 import com.karinca.app.ui.components.KarincaBottomBar
 import com.karinca.app.ui.components.KarincaTopBar
@@ -298,7 +298,7 @@ private fun StatusCard(
 }
 
 @Composable
-private fun GoalsSection(goals: List<GoalEntity>, onOpenGoals: () -> Unit) {
+private fun GoalsSection(goals: List<GoalCardState>, onOpenGoals: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
@@ -323,9 +323,10 @@ private fun GoalsSection(goals: List<GoalEntity>, onOpenGoals: () -> Unit) {
                 )
             } else {
                 Spacer(Modifier.height(16.dp))
-                goals.forEachIndexed { index, goal ->
+                goals.forEachIndexed { index, card ->
                     if (index > 0) Spacer(Modifier.height(16.dp))
-                    val savedSoFar = goal.displayedCurrentAmount()
+                    val goal = card.goal
+                    val savedSoFar = card.saved
                     val percent = if (goal.targetAmount > 0) (savedSoFar / goal.targetAmount * 100.0) else 0.0
                     Column {
                         Row(
@@ -349,9 +350,10 @@ private fun GoalsSection(goals: List<GoalEntity>, onOpenGoals: () -> Unit) {
                         )
                     }
                 }
-                val closest = goals.maxByOrNull { g -> if (g.targetAmount > 0) g.displayedCurrentAmount() / g.targetAmount else 0.0 }
-                if (closest != null) {
-                    val remaining = (closest.targetAmount - closest.displayedCurrentAmount()).coerceAtLeast(0.0)
+                val closestCard = goals.maxByOrNull { c -> if (c.goal.targetAmount > 0) c.saved / c.goal.targetAmount else 0.0 }
+                if (closestCard != null) {
+                    val closest = closestCard.goal
+                    val remaining = closestCard.plan.remaining
                     Spacer(Modifier.height(16.dp))
                     Surface(
                         shape = RoundedCornerShape(16.dp),

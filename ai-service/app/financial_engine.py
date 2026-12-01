@@ -175,16 +175,24 @@ class FinancialEngine:
 
     def _goals_snapshot(self, user_id: str) -> list[GoalSnapshot]:
         goals = self._gateway.fetch_active_goals(user_id)
-        return [
-            GoalSnapshot(
-                name=g["name"],
-                target_amount=g["target_amount"],
-                current_amount=g["current_amount"],
-                target_date=g["target_date"],
-                pct_complete=(g["current_amount"] / g["target_amount"] * 100) if g["target_amount"] > 0 else 0,
+        balances = self._gateway.fetch_goal_balances(user_id)
+        snapshots = []
+        for g in goals:
+            # Saved = real money in the goal's Kumbara compartment. A goal with no
+            # compartment rows at all hasn't been migrated yet (older app build): fall
+            # back to its legacy current_amount.
+            saved = balances.get(g["id"], float(g["current_amount"]))
+            target = float(g["target_amount"])
+            snapshots.append(
+                GoalSnapshot(
+                    name=g["name"],
+                    target_amount=target,
+                    current_amount=saved,
+                    target_date=g["target_date"],
+                    pct_complete=(saved / target * 100) if target > 0 else 0,
+                )
             )
-            for g in goals
-        ]
+        return snapshots
 
 
 def _category_name(txn: dict, categories_by_id: dict[str, dict]) -> str:

@@ -170,4 +170,9 @@ private fun PiggyBankEntryReason.label(): String = when (this) {
     PiggyBankEntryReason.OVERSPEND_WITHDRAWAL -> "Limit aşımı için kullanılan"
     PiggyBankEntryReason.OVERSPEND_REVERSAL -> "Silinen işlem için iade edilen"
     PiggyBankEntryReason.MANUAL_DEPOSIT -> "Gelirden doğrudan eklenen"
+    // TODO(copy): placeholder labels for goal compartment moves — to be replaced with
+    // the user's own copy along with the Kumbara/goal screen design.
+    PiggyBankEntryReason.GOAL_DEPOSIT -> "Hedefe ayrılan"
+    PiggyBankEntryReason.GOAL_TRANSFER -> "Hedef ile Kumbara arası aktarım"
+    PiggyBankEntryReason.GOAL_RELEASE -> "Hedeften harcamaya dönen"
 }
