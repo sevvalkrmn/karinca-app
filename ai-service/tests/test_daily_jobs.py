@@ -10,6 +10,14 @@ from app.monthly_income import process_monthly_income
 from app.recurring_payments import process_recurring_payments
 
 
+def _page(rows, after, limit):
+    """Keyset paging like SupabaseGateway: sorted by id, strictly after the cursor."""
+    rows = sorted(rows, key=lambda r: r["id"])
+    if after:
+        rows = [r for r in rows if r["id"] > after]
+    return rows[:limit]
+
+
 class FakeGateway:
     """In-memory stand-in for SupabaseGateway: records every write, and enforces the
     same id-based idempotency the real ensure_* methods do."""
@@ -24,8 +32,8 @@ class FakeGateway:
         self.last_processed_month: dict[str, date] = {}
 
     # income job
-    def fetch_all_profiles(self):
-        return self.profiles
+    def fetch_profiles_page(self, after, limit):
+        return _page(self.profiles, after, limit)
 
     def fetch_total_expense(self, user_id, from_date, to_date):
         return sum(a for u, d, a in self.expenses if u == user_id and from_date <= d <= to_date)
@@ -46,8 +54,8 @@ class FakeGateway:
         self.last_income_month[user_id] = month
 
     # recurring job
-    def fetch_active_recurring_payments(self):
-        return self.recurring
+    def fetch_active_recurring_payments_page(self, after, limit):
+        return _page(self.recurring, after, limit)
 
     def ensure_recurring_payment_transaction(self, transaction_id, user_id, category_id, amount, occurred_at, transaction_type="expense"):
         if transaction_id in self.transactions:
@@ -209,6 +217,38 @@ class BudgetPeriodTest(unittest.TestCase):
     def test_payday_31_clamps_to_short_months(self):
         self.assertEqual(budget_period(date(2027, 3, 10), 31), (date(2027, 2, 28), date(2027, 3, 30)))
         self.assertEqual(budget_period(date(2027, 2, 27), 31), (date(2027, 1, 31), date(2027, 2, 27)))
+
+
+
+class PagingTest(unittest.TestCase):
+    def _profiles(self, n):
+        return [
+            {"id": f"u{i:03d}", "regular_monthly_income": 1_000.0, "income_day_of_month": 1,
+             "reference_type": "goal", "reference_amount": 0.0, "last_auto_income_month": "2026-11-01"}
+            for i in range(n)
+        ]
+
+    def test_following_next_cursor_visits_every_user_once(self):
+        gw = FakeGateway(profiles=self._profiles(7))
+        cursor, calls, processed = None, 0, 0
+        while True:
+            result = process_monthly_income(gw, today=date(2026, 12, 1), after=cursor, limit=3)
+            calls += 1
+            processed += result["processed"]
+            cursor = result["next_cursor"]
+            if cursor is None:
+                break
+        self.assertEqual(calls, 3)  # 3 + 3 + 1
+        self.assertEqual(processed, 7)
+        self.assertEqual(len(gw.transactions), 7)
+
+    def test_exactly_full_last_page_ends_with_an_empty_page(self):
+        gw = FakeGateway(profiles=self._profiles(3))
+        first = process_monthly_income(gw, today=date(2026, 12, 1), limit=3)
+        self.assertEqual(first["next_cursor"], "u002")
+        second = process_monthly_income(gw, today=date(2026, 12, 1), after="u002", limit=3)
+        self.assertEqual(second["processed"], 0)
+        self.assertIsNone(second["next_cursor"])
 
 
 if __name__ == "__main__":

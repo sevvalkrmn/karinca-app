@@ -5,36 +5,66 @@ single user's weekly transaction volume is tiny and this keeps every query a pla
 PostgREST select/filter with no stored procedures to maintain.
 """
 
+from collections.abc import Callable
 from datetime import date, datetime, timezone
 
 from supabase import Client, create_client
+
+# PostgREST caps a response at 1000 rows by default — anything past that is silently
+# cut off, never an error. Every read that can grow with a user's history goes through
+# _select_all, and every multi-user job walks users in keyset pages (after id).
+PAGE_SIZE = 1000
+
+
+def _select_all(build: Callable[[], object]) -> list[dict]:
+    """Runs build() (a fresh, id-ordered query) page by page until a short page."""
+    rows: list[dict] = []
+    offset = 0
+    while True:
+        page = build().range(offset, offset + PAGE_SIZE - 1).execute().data
+        rows.extend(page)
+        if len(page) < PAGE_SIZE:
+            return rows
+        offset += PAGE_SIZE
+
+
+def _keyset_page(query, after: str | None, limit: int) -> list[dict]:
+    if after:
+        query = query.gt("id", after)
+    return query.order("id").limit(limit).execute().data
 
 
 class SupabaseGateway:
     def __init__(self, url: str, service_role_key: str) -> None:
         self._client: Client = create_client(url, service_role_key)
 
-    def fetch_consented_profiles(self) -> list[dict]:
-        """Users with a completed profile AND the optional AI-processing consent
+    def fetch_profiles_page(self, after: str | None, limit: int) -> list[dict]:
+        """One keyset page of profiles, ordered by id. A page shorter than limit is
+        the last one."""
+        return _keyset_page(self._client.table("profiles").select("*"), after, limit)
+
+    def fetch_llm_consented_ids(self, user_ids: list[str]) -> set[str]:
+        """Which of these users gave the optional AI-processing consent
         (consents.llm_consent_at set) — a report sends their aggregated summary to the
-        LLM provider, so a user who declined it is never processed here."""
-        consented_ids = {
-            row["id"]
-            for row in self._client.table("consents").select("id").not_.is_("llm_consent_at", "null").execute().data
-        }
-        profiles = self._client.table("profiles").select("*").execute().data
-        return [p for p in profiles if p["id"] in consented_ids]
+        LLM provider, so a user who declined it is never processed."""
+        if not user_ids:
+            return set()
+        rows = (
+            self._client.table("consents").select("id")
+            .in_("id", user_ids).not_.is_("llm_consent_at", "null")
+            .execute().data
+        )
+        return {row["id"] for row in rows}
 
     def fetch_transactions(self, user_id: str, from_date: date, to_date: date) -> list[dict]:
-        rows = (
-            self._client.table("transactions")
-            .select("category_id, type, amount, occurred_at")
+        rows = _select_all(
+            lambda: self._client.table("transactions")
+            .select("id, category_id, type, amount, occurred_at")
             .eq("user_id", user_id)
             .is_("deleted_at", "null")
             .gte("occurred_at", from_date.isoformat())
             .lte("occurred_at", to_date.isoformat())
-            .execute()
-            .data
+            .order("id")
         )
         for row in rows:
             row["occurred_at"] = date.fromisoformat(row["occurred_at"])
@@ -59,13 +89,12 @@ class SupabaseGateway:
 
     def fetch_goal_balances(self, user_id: str) -> dict[str, float]:
         """goal_id -> saved amount: the sum of the goal's Kumbara compartment rows."""
-        rows = (
-            self._client.table("piggy_bank_entries")
-            .select("goal_id, amount")
+        rows = _select_all(
+            lambda: self._client.table("piggy_bank_entries")
+            .select("id, goal_id, amount")
             .eq("user_id", user_id)
             .not_.is_("goal_id", "null")
-            .execute()
-            .data
+            .order("id")
         )
         balances: dict[str, float] = {}
         for row in rows:
@@ -94,22 +123,16 @@ class SupabaseGateway:
 
     # ---------- monthly income / Kumbara ----------
 
-    def fetch_all_profiles(self) -> list[dict]:
-        """Every profile, no KVKK gate — auto-income generation isn't LLM-related,
-        so it doesn't need the consent gate the weekly report does."""
-        return self._client.table("profiles").select("*").execute().data
-
     def fetch_total_expense(self, user_id: str, from_date: date, to_date: date) -> float:
-        rows = (
-            self._client.table("transactions")
-            .select("amount")
+        rows = _select_all(
+            lambda: self._client.table("transactions")
+            .select("id, amount")
             .eq("user_id", user_id)
             .eq("type", "expense")
             .is_("deleted_at", "null")
             .gte("occurred_at", from_date.isoformat())
             .lte("occurred_at", to_date.isoformat())
-            .execute()
-            .data
+            .order("id")
         )
         return sum(row["amount"] for row in rows)
 
@@ -165,17 +188,12 @@ class SupabaseGateway:
 
     # ---------- recurring payments (Aboneliklerim) ----------
 
-    def fetch_active_recurring_payments(self) -> list[dict]:
-        """active = true and not soft-deleted — cancelling from the client sets
-        active = false, which is enough to stop this job from ever seeing it again."""
-        return (
-            self._client.table("recurring_payments")
-            .select("*")
-            .eq("active", True)
-            .is_("deleted_at", "null")
-            .execute()
-            .data
-        )
+    def fetch_active_recurring_payments_page(self, after: str | None, limit: int) -> list[dict]:
+        """One keyset page of rows with active = true and not soft-deleted — cancelling
+        from the client sets active = false, which is enough to stop this job from ever
+        seeing it again."""
+        query = self._client.table("recurring_payments").select("*").eq("active", True).is_("deleted_at", "null")
+        return _keyset_page(query, after, limit)
 
     def ensure_recurring_payment_transaction(
         self,
@@ -214,8 +232,15 @@ class SupabaseGateway:
 
     # ---------- Pro entitlement ----------
 
-    def fetch_pro_user_ids(self) -> set[str]:
-        rows = self._client.table("entitlements").select("user_id").eq("is_pro", True).execute().data
+    def fetch_pro_user_ids(self, user_ids: list[str]) -> set[str]:
+        """Which of these users are Pro."""
+        if not user_ids:
+            return set()
+        rows = (
+            self._client.table("entitlements").select("user_id")
+            .in_("user_id", user_ids).eq("is_pro", True)
+            .execute().data
+        )
         return {row["user_id"] for row in rows}
 
     # ---------- account deletion ----------

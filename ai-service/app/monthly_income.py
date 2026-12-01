@@ -11,6 +11,9 @@ run missed — never duplicates anything.
 Runs server-side (not client-side, unlike Goals' evaluateProgress) specifically so
 two devices opening the app around the same time can never both create the same
 month's salary transaction — there's exactly one process doing this, ever.
+
+One call handles one page of users (keyset by id) so a request always finishes well
+inside the cron's HTTP timeout; the caller follows next_cursor until it's null.
 """
 
 import uuid
@@ -20,6 +23,7 @@ from app.date_utils import add_month, budget_period, clamp_day, sub_month, today
 from app.supabase_client import SupabaseGateway
 
 DEFAULT_INCOME_CATEGORY_ID = "f7a0e280-296e-4b37-876a-89611afea4be"  # seeded "Maaş/Burs"
+DEFAULT_PAGE_SIZE = 100
 
 
 def _entry_id(user_id: str, kind: str, month: date) -> str:
@@ -28,12 +32,18 @@ def _entry_id(user_id: str, kind: str, month: date) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_DNS, f"{user_id}:{kind}:{month.isoformat()}"))
 
 
-def process_monthly_income(gateway: SupabaseGateway, today: date | None = None) -> dict:
+def process_monthly_income(
+    gateway: SupabaseGateway,
+    today: date | None = None,
+    after: str | None = None,
+    limit: int = DEFAULT_PAGE_SIZE,
+) -> dict:
     today = today or today_istanbul()
     processed: list[str] = []
     failed: list[dict] = []
 
-    for profile in gateway.fetch_all_profiles():
+    page = gateway.fetch_profiles_page(after, limit)
+    for profile in page:
         user_id = profile["id"]
         try:
             income = profile.get("regular_monthly_income")
@@ -90,4 +100,9 @@ def process_monthly_income(gateway: SupabaseGateway, today: date | None = None) 
         except Exception as exc:  # noqa: BLE001 - one user's failure must not stop the batch
             failed.append({"user_id": user_id, "error": str(exc)})
 
-    return {"date": today.isoformat(), "processed": len(processed), "failed": failed}
+    return {
+        "date": today.isoformat(),
+        "processed": len(processed),
+        "failed": failed,
+        "next_cursor": page[-1]["id"] if len(page) == limit else None,
+    }

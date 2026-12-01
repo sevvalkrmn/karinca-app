@@ -13,11 +13,15 @@ class FakeGateway:
         self.narrations: dict[str, str] = {}
         self.upserted: list[dict] = []
 
-    def fetch_consented_profiles(self):
-        return [{"id": "u1", "coach_tone": "balanced", "reference_type": "limit", "reference_amount": 20_000.0}]
+    def fetch_profiles_page(self, after, limit):
+        rows = [{"id": "u1", "coach_tone": "balanced", "reference_type": "limit", "reference_amount": 20_000.0}]
+        return [r for r in rows if not after or r["id"] > after][:limit]
 
-    def fetch_pro_user_ids(self):
-        return {"u1"}
+    def fetch_llm_consented_ids(self, user_ids):
+        return set(user_ids)
+
+    def fetch_pro_user_ids(self, user_ids):
+        return {"u1"} & set(user_ids)
 
     def fetch_transactions(self, user_id, from_date, to_date):
         return [{"category_id": "c", "type": "expense", "amount": 1_000.0, "occurred_at": date(2026, 11, 25)}]
