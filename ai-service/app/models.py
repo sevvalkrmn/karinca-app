@@ -32,6 +32,9 @@ class AnomalyFlag(BaseModel):
 class BudgetStatus(BaseModel):
     reference_type: str  # "goal" | "limit"
     reference_amount: float
+    # Spending in the current budget period (payday to payday, see
+    # date_utils.budget_period) up to week_end. Named for the default payday of 1,
+    # where the period is exactly the calendar month.
     month_expense_so_far: float
     pct_used: float
 

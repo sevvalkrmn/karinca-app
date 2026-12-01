@@ -46,21 +46,6 @@ class SupabaseGateway:
         rows = self._client.table("categories").select("id, name, kind").in_("id", category_ids).execute().data
         return {row["id"]: row for row in rows}
 
-    def fetch_month_expense(self, user_id: str, as_of: date) -> float:
-        month_start = as_of.replace(day=1)
-        rows = (
-            self._client.table("transactions")
-            .select("amount")
-            .eq("user_id", user_id)
-            .eq("type", "expense")
-            .is_("deleted_at", "null")
-            .gte("occurred_at", month_start.isoformat())
-            .lte("occurred_at", as_of.isoformat())
-            .execute()
-            .data
-        )
-        return sum(row["amount"] for row in rows)
-
     def fetch_active_goals(self, user_id: str) -> list[dict]:
         return (
             self._client.table("goals")

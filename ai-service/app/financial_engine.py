@@ -14,6 +14,7 @@ from app.models import (
     SavingsSuggestion,
     WeekComparison,
 )
+from app.date_utils import budget_period
 from app.supabase_client import SupabaseGateway
 
 TOP_CATEGORY_LIMIT = 5
@@ -161,7 +162,10 @@ class FinancialEngine:
         reference_amount = profile.get("reference_amount")
         if reference_amount is None:
             return None
-        month_expense = self._gateway.fetch_month_expense(user_id, week_end)
+        # The budget period (payday to payday) containing week_end, up to week_end —
+        # the same span the app's own budget % counts.
+        period_start, _ = budget_period(week_end, profile.get("income_day_of_month") or 1)
+        month_expense = self._gateway.fetch_total_expense(user_id, period_start, week_end)
         return BudgetStatus(
             reference_type=profile["reference_type"],
             reference_amount=reference_amount,

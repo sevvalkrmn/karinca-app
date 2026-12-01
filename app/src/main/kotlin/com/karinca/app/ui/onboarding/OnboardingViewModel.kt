@@ -24,11 +24,10 @@ import javax.inject.Inject
 
 enum class OnboardingStep { INCOME, LIMIT, ALREADY_SPENT, COACH_TONE }
 
-// The coach tone only feeds the AI weekly report, which is switched off for now, so
-// both its pickers are hidden (the wizard's COACH_TONE step and ProfileSetupScreen's
-// "Koç Tonu" row) and profiles keep the default BALANCED tone. Their UI and state are
-// left intact — flip this back to true when the report returns.
-const val COACH_TONE_ENABLED = false
+// Shows both coach-tone pickers: the wizard's COACH_TONE step and ProfileSetupScreen's
+// "Koç Tonu" row. The tone only feeds the AI weekly report; set to false to hide them
+// again (profiles then keep the default BALANCED tone).
+const val COACH_TONE_ENABLED = true
 
 val onboardingSteps: List<OnboardingStep> =
     OnboardingStep.entries.filter { COACH_TONE_ENABLED || it != OnboardingStep.COACH_TONE }

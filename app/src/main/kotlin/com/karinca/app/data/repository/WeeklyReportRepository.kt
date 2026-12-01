@@ -33,4 +33,16 @@ class WeeklyReportRepository @Inject constructor(
     suspend fun markSeen(reportId: String) {
         dataStore.edit { prefs -> prefs[lastSeenReportIdKey] = reportId }
     }
+
+    // ---- "new report" notification bookkeeping (ReportNotifier) ----
+
+    private val lastNotifiedReportIdKey = stringPreferencesKey("coach_last_notified_report_id")
+
+    suspend fun latest(userId: String): WeeklyReportEntity? = observeLatest(userId).first()
+
+    suspend fun lastNotifiedReportId(): String? = dataStore.data.first()[lastNotifiedReportIdKey]
+
+    suspend fun markNotified(reportId: String) {
+        dataStore.edit { prefs -> prefs[lastNotifiedReportIdKey] = reportId }
+    }
 }
