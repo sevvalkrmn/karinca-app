@@ -5,7 +5,6 @@ single user's weekly transaction volume is tiny and this keeps every query a pla
 PostgREST select/filter with no stored procedures to maintain.
 """
 
-import uuid
 from datetime import date, datetime, timezone
 
 from supabase import Client, create_client
@@ -139,11 +138,17 @@ class SupabaseGateway:
         ).execute()
         return True
 
-    def insert_piggy_bank_entry(self, user_id: str, amount: float, reason: str) -> None:
+    def ensure_piggy_bank_entry(self, entry_id: str, user_id: str, amount: float, reason: str) -> bool:
+        """Check-then-insert with a deterministic id from the caller, so a re-run (the
+        job is daily now, and may retry) never deposits the same thing twice. Returns
+        True only if this call actually inserted the row."""
+        existing = self._client.table("piggy_bank_entries").select("id").eq("id", entry_id).execute().data
+        if existing:
+            return False
         now = _now_iso()
         self._client.table("piggy_bank_entries").insert(
             {
-                "id": str(uuid.uuid4()),
+                "id": entry_id,
                 "user_id": user_id,
                 "amount": amount,
                 "reason": reason,
@@ -151,6 +156,7 @@ class SupabaseGateway:
                 "updated_at": now,
             }
         ).execute()
+        return True
 
     def update_last_auto_income_month(self, user_id: str, month: date) -> None:
         self._client.table("profiles").update(
@@ -195,26 +201,6 @@ class SupabaseGateway:
                 "amount": amount,
                 "occurred_at": occurred_at.isoformat(),
                 "source": "auto_recurring_payment" if transaction_type == "expense" else "auto_recurring_income",
-                "created_at": now,
-                "updated_at": now,
-            }
-        ).execute()
-        return True
-
-    def ensure_recurring_income_deposit(self, entry_id: str, user_id: str, amount: float) -> bool:
-        """A 'kumbara'-destination recurring income: the same manual_deposit entry the
-        client records for "Kumbaraya At" (no transaction), with a deterministic id so
-        a re-run never deposits the same month twice."""
-        existing = self._client.table("piggy_bank_entries").select("id").eq("id", entry_id).execute().data
-        if existing:
-            return False
-        now = _now_iso()
-        self._client.table("piggy_bank_entries").insert(
-            {
-                "id": entry_id,
-                "user_id": user_id,
-                "amount": amount,
-                "reason": "manual_deposit",
                 "created_at": now,
                 "updated_at": now,
             }

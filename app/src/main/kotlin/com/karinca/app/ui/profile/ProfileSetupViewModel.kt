@@ -39,8 +39,8 @@ data class ProfileSetupUiState(
     private val income: Double get() = regularIncomeText.replace(',', '.').toDoubleOrNull() ?: 0.0
     private val limit: Double get() = budgetLimitText.replace(',', '.').toDoubleOrNull() ?: 0.0
 
-    // Required, not just a nudge — same 80%-limit rule enforced during onboarding, kept
-    // consistent here since Kişisel Bilgiler can also change income/limit later.
+    // A warning, not a block — same 80% rule as onboarding. Someone whose fixed costs
+    // really are above 80% of their income must still be able to enter the truth.
     val isSpendRatioTooHigh: Boolean
         get() = income > 0.0 && limit > 0.0 && (limit / income * 100).roundToInt() > 80
 
@@ -51,8 +51,7 @@ data class ProfileSetupUiState(
             firstNameText.isNotBlank() &&
             lastNameText.isNotBlank() &&
             limit > 0.0 &&
-            income > 0.0 &&
-            !isSpendRatioTooHigh
+            income > 0.0
 }
 
 sealed interface ProfileSetupEvent {

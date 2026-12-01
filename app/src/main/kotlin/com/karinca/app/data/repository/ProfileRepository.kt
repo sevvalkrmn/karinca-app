@@ -61,6 +61,9 @@ class ProfileRepository @Inject constructor(
         // Only meaningful the very first time a profile is ever saved (onboarding) —
         // ProfileSetupViewModel's later edits never pass this, so it stays null there.
         initialAlreadySpentAmount: Double? = null,
+        // Null keeps whatever the profile already has (1 for a brand-new one), so callers
+        // that don't ask for the payday never reset it.
+        incomeDayOfMonth: Int? = null,
     ) {
         val now = Instant.now()
         val existing = profileDao.get(userId)
@@ -77,6 +80,7 @@ class ProfileRepository @Inject constructor(
             regularMonthlyIncome = regularMonthlyIncome,
             variableMonthlyIncome = variableMonthlyIncome,
             coachTone = coachTone,
+            incomeDayOfMonth = (incomeDayOfMonth ?: existing?.incomeDayOfMonth ?: 1).coerceIn(1, 31),
             initialAlreadySpentAmount = initialAlreadySpentAmount,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now,

@@ -26,9 +26,6 @@ sealed interface KarincaRoute {
     data object Home : KarincaRoute
 
     @Serializable
-    data object Categories : KarincaRoute
-
-    @Serializable
     data object Profile : KarincaRoute
 
     @Serializable
