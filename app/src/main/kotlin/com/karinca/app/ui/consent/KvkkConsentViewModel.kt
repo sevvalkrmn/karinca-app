@@ -22,7 +22,10 @@ data class KvkkConsentUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
 ) {
-    val canContinue: Boolean get() = dataStorageChecked && llmProcessingChecked
+    // Only data storage is required — the app can't work without it. The AI-processing
+    // consent is optional: KVKK explicit consent has to be freely given, so it can't be
+    // a condition for using the budgeting features. Declining just means no weekly report.
+    val canContinue: Boolean get() = dataStorageChecked
 }
 
 @HiltViewModel
@@ -54,7 +57,11 @@ class KvkkConsentViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true) }
-            consentRepository.recordConsent(userId, KvkkPolicy.CURRENT_VERSION)
+            consentRepository.recordConsent(
+                userId = userId,
+                consentVersion = KvkkPolicy.CURRENT_VERSION,
+                llmConsent = uiState.value.llmProcessingChecked,
+            )
             syncScheduler.requestImmediateSync()
             _uiState.update { it.copy(isLoading = false) }
             _accepted.emit(Unit)

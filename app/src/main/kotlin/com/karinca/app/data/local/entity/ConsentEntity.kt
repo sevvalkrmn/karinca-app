@@ -12,6 +12,9 @@ data class ConsentEntity(
     @PrimaryKey val id: String, // == auth user id
     val kvkkConsentAt: Instant,
     val kvkkConsentVersion: String, // policy text version consented to, forces re-consent on bump
+    // Optional consent to sending aggregated summaries to the LLM provider for the weekly
+    // report. Null = declined; the report job skips the user.
+    val llmConsentAt: Instant? = null,
     val createdAt: Instant,
     val updatedAt: Instant,
 )

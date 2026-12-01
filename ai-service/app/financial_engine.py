@@ -21,6 +21,9 @@ TRAILING_WEEKS = 4
 ANOMALY_THRESHOLD_PCT = 50.0
 SUGGESTED_CUT_PCT = 10.0
 OTHER_CATEGORY_NAME = "Diğer"
+# Seeded category names (supabase/migrations/..._seed_default_categories.sql) that a
+# savings suggestion must never target.
+NON_DISCRETIONARY_CATEGORIES = frozenset({"Kira", "Faturalar", "Sağlık", "Eğitim", OTHER_CATEGORY_NAME})
 
 
 class FinancialEngine:
@@ -117,11 +120,20 @@ class FinancialEngine:
 
         # category -> {weeks_back: total}, only for the TRAILING_WEEKS before week_start.
         trailing: dict[str, dict[int, float]] = defaultdict(lambda: defaultdict(float))
+        # Trailing weeks in which the user logged anything at all. A category's average
+        # is taken over these, not over a fixed TRAILING_WEEKS: dividing by 4 for someone
+        # who only started 2 weeks ago halved their real average and flagged ordinary
+        # spending as an anomaly. A week the user was active but skipped a category is a
+        # genuine zero for it and does count.
+        active_weeks: set[int] = set()
         for t in all_txns:
-            if t["type"] != "expense" or t["occurred_at"] >= week_start:
+            if t["occurred_at"] >= week_start:
                 continue
             weeks_back = (week_start - t["occurred_at"]).days // 7
-            if weeks_back < TRAILING_WEEKS:
+            if weeks_back >= TRAILING_WEEKS:
+                continue
+            active_weeks.add(weeks_back)
+            if t["type"] == "expense":
                 trailing[_category_name(t, categories_by_id)][weeks_back] += t["amount"]
 
         best: AnomalyFlag | None = None
@@ -132,7 +144,7 @@ class FinancialEngine:
             # like the anomaly.
             if not history or len(history) < 2:
                 continue
-            avg = sum(history.values()) / TRAILING_WEEKS
+            avg = sum(history.values()) / len(active_weeks)
             if avg <= 0:
                 continue
             pct_above = (this_total - avg) / avg * 100
@@ -192,9 +204,14 @@ def _week_comparison(this_week_txns: list[dict], last_week_txns: list[dict]) -> 
 
 
 def _savings_suggestion(category_breakdown: list[CategoryBreakdownItem]) -> SavingsSuggestion | None:
-    if not category_breakdown:
+    # Only categories the user can realistically cut back on this week. Rent and bills
+    # are fixed, health and education aren't things a coach should nudge down, and
+    # "Diğer" (a catch-all, also the rolled-up tail of the breakdown) names nothing
+    # concrete to act on — the suggestion used to land on Kira for most students.
+    candidates = [c for c in category_breakdown if c.category_name not in NON_DISCRETIONARY_CATEGORIES]
+    if not candidates:
         return None
-    biggest = max(category_breakdown, key=lambda c: c.total)
+    biggest = max(candidates, key=lambda c: c.total)
     if biggest.total <= 0:
         return None
     return SavingsSuggestion(
