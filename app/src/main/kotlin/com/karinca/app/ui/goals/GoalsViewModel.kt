@@ -6,6 +6,7 @@ import com.karinca.app.data.local.CategoryKind
 import com.karinca.app.data.local.entity.GoalEntity
 import com.karinca.app.data.repository.AuthRepository
 import com.karinca.app.data.repository.GoalRepository
+import com.karinca.app.data.repository.PiggyBankRepository
 import com.karinca.app.data.repository.TransactionRepository
 import com.karinca.app.data.sync.SyncScheduler
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -40,15 +41,13 @@ sealed interface GoalsEvent {
         val targetAmount: Double,
         val targetDate: LocalDate,
     ) : GoalsEvent
-    // Names of goals evaluateProgress() just deleted because real budget no longer
-    // covered what they'd already promised.
-    data class GoalsFailed(val names: List<String>) : GoalsEvent
 }
 
 @HiltViewModel
 class GoalsViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val goalRepository: GoalRepository,
+    private val piggyBankRepository: PiggyBankRepository,
     private val transactionRepository: TransactionRepository,
     private val syncScheduler: SyncScheduler,
 ) : ViewModel() {
@@ -68,16 +67,10 @@ class GoalsViewModel @Inject constructor(
 
     init {
         // Re-runs the same check AppEntryViewModel already did at app open — idempotent if
-        // nothing changed since, but this is the one place that can actually show the
-        // user why a goal disappeared.
+        // nothing changed since, but keeps progress current while the screen is open.
         val uid = userId
         if (uid != null) {
-            viewModelScope.launch {
-                val failed = goalRepository.evaluateProgress(uid)
-                if (failed.isNotEmpty()) {
-                    _events.emit(GoalsEvent.GoalsFailed(failed))
-                }
-            }
+            viewModelScope.launch { goalRepository.evaluateProgress(uid) }
         }
     }
 
@@ -153,16 +146,15 @@ class GoalsViewModel @Inject constructor(
         }
     }
 
-    // Mirrors HomeViewModel's spendableBalance math (real balance minus every active
-    // goal's paced-so-far reservation) but also folds in the goal being proposed, so we
-    // can tell — before ever writing it — whether adding it would drop that number below
-    // zero.
+    // Same math as Home's "Harcanabilir" (MoneyMath.spendableBalance) with the proposed
+    // goal folded in, so we can tell — before ever writing it — whether adding it would
+    // drop that number below zero.
     private suspend fun wouldGoNegative(userId: String, proposedGoal: GoalEntity): Boolean {
         val today = LocalDate.now()
         val income = transactionRepository.observeAllTimeTotal(userId, CategoryKind.INCOME).first()
         val expense = transactionRepository.observeAllTimeTotal(userId, CategoryKind.EXPENSE).first()
-        val balance = income - expense
+        val available = piggyBankRepository.unreservedBalance(userId, transactionBalance = income - expense)
         val reserved = goals.value.orEmpty().sumOf { it.pacedAmount(today) } + proposedGoal.pacedAmount(today)
-        return balance - reserved < 0.0
+        return available - reserved < 0.0
     }
 }

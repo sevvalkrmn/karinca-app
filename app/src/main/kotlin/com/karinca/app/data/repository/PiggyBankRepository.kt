@@ -8,6 +8,7 @@ import com.karinca.app.data.local.dao.PiggyBankEntryDao
 import com.karinca.app.data.local.entity.OutboxEntity
 import com.karinca.app.data.local.entity.PiggyBankEntryEntity
 import com.karinca.app.data.sync.SyncTable
+import com.karinca.app.domain.MoneyMath
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import java.time.Instant
@@ -22,6 +23,17 @@ class PiggyBankRepository @Inject constructor(
     private val outboxDao: OutboxDao,
 ) {
     fun observeBalance(userId: String): Flow<Double> = piggyBankEntryDao.observeBalance(userId)
+
+    fun observeManualDepositTotal(userId: String): Flow<Double> = piggyBankEntryDao.observeManualDepositTotal(userId)
+
+    // MoneyMath.unreservedBalance, read once: total money minus the Kumbara — what goal
+    // reservations and everyday spending share.
+    suspend fun unreservedBalance(userId: String, transactionBalance: Double): Double =
+        MoneyMath.unreservedBalance(
+            transactionBalance = transactionBalance,
+            manualKumbaraDeposits = piggyBankEntryDao.observeManualDepositTotal(userId).first(),
+            kumbaraBalance = piggyBankEntryDao.observeBalance(userId).first(),
+        )
 
     fun observeEntries(userId: String): Flow<List<PiggyBankEntryEntity>> = piggyBankEntryDao.observeAll(userId)
 

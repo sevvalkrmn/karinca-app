@@ -12,6 +12,7 @@ import com.karinca.app.data.repository.PiggyBankRepository
 import com.karinca.app.data.repository.ProfileRepository
 import com.karinca.app.data.repository.RecurringPaymentRepository
 import com.karinca.app.data.repository.TransactionRepository
+import com.karinca.app.domain.MoneyMath
 import com.karinca.app.data.sync.SyncScheduler
 import com.karinca.app.ui.toUserMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -52,7 +53,9 @@ sealed interface AddTransactionEvent {
     data object Deleted : AddTransactionEvent
     // This new expense would push the month past the profile's LIMIT reference —
     // covering the overage from the Kumbara instead needs the user's confirmation first.
-    data class ConfirmOverspend(val overage: Double) : AddTransactionEvent
+    // kumbaraWithdrawal is what will really be taken out: the overage, capped at the
+    // Kumbara balance (never 0 — with nothing to withdraw the expense just saves).
+    data class ConfirmOverspend(val kumbaraWithdrawal: Double) : AddTransactionEvent
     // A brand-new income needs the user to say whether it should count toward the
     // everyday spendable budget, or go straight into the Kumbara instead.
     data class ConfirmIncomeDestination(val amount: Double) : AddTransactionEvent
@@ -174,10 +177,10 @@ class AddTransactionViewModel @Inject constructor(
                 return@launch
             }
             if (editingId == null && state.type == CategoryKind.EXPENSE) {
-                val overage = computeOverage(uid, amount)
-                if (overage > 0.0) {
-                    pendingOverspendOverage = overage
-                    _events.emit(AddTransactionEvent.ConfirmOverspend(overage))
+                val withdrawal = computeKumbaraWithdrawal(uid, amount)
+                if (withdrawal > 0.0) {
+                    pendingOverspendOverage = withdrawal
+                    _events.emit(AddTransactionEvent.ConfirmOverspend(withdrawal))
                     return@launch
                 }
             }
@@ -242,17 +245,18 @@ class AddTransactionViewModel @Inject constructor(
         pendingIncomeSave = null
     }
 
-    // How much of THIS new expense would land outside the month's LIMIT reference —
-    // 0 if the profile isn't LIMIT-based, or if the month (including this amount)
-    // still fits under it.
-    private suspend fun computeOverage(userId: String, amount: Double): Double {
+    // How much the Kumbara would actually cover of THIS new expense's part past the
+    // month's LIMIT reference. 0 if the profile isn't LIMIT-based, the month still fits
+    // under it, or the Kumbara is empty — in all of which there's nothing to withdraw and
+    // so nothing to ask the user about.
+    private suspend fun computeKumbaraWithdrawal(userId: String, amount: Double): Double {
         val profile = profileRepository.get(userId) ?: return 0.0
         if (profile.referenceType != ReferenceType.LIMIT) return 0.0
         val month = DateRanges.current(ComparisonPeriod.MONTH)
         val before = transactionRepository.observeTotal(userId, CategoryKind.EXPENSE, month.from, month.to).first()
-        val after = before + amount
-        if (after <= profile.referenceAmount) return 0.0
-        return after - maxOf(before, profile.referenceAmount)
+        val overage = MoneyMath.limitOverage(before, amount, profile.referenceAmount)
+        if (overage <= 0.0) return 0.0
+        return MoneyMath.kumbaraWithdrawal(overage, piggyBankRepository.observeBalance(userId).first())
     }
 
     private suspend fun performSave(

@@ -47,10 +47,9 @@ class AppEntryViewModel @Inject constructor(
                 KarincaRoute.Welcome
             } else {
                 syncScheduler.requestImmediateSync()
-                // Silent here — GoalsViewModel runs the same check again (a no-op if
-                // nothing's changed) and is the one that actually shows a failure dialog.
-                // This just keeps Home's goal previews from going stale for someone who
-                // never opens Hedeflerim.
+                // GoalsViewModel runs the same check again (a no-op if nothing's
+                // changed). This just keeps Home's goal previews from going stale for
+                // someone who never opens Hedeflerim.
                 viewModelScope.launch { goalRepository.evaluateProgress(userId) }
                 val hasConsented = consentRepository.hasConsented(userId, KvkkPolicy.CURRENT_VERSION)
                 if (!hasConsented) {
