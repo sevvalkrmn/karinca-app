@@ -28,6 +28,7 @@ import com.karinca.app.data.remote.dto.WeeklyReportDto
 import com.karinca.app.data.remote.parseInstant
 import com.karinca.app.data.remote.toDto
 import com.karinca.app.data.remote.toEntity
+import com.karinca.app.notification.ReportNotifier
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import io.github.jan.supabase.postgrest.Postgrest
@@ -55,6 +56,7 @@ class SyncWorker @AssistedInject constructor(
     private val recurringPaymentDao: RecurringPaymentDao,
     private val entitlementDao: EntitlementDao,
     private val cursorStore: SyncCursorStore,
+    private val reportNotifier: ReportNotifier,
 ) : CoroutineWorker(context, params) {
 
     override suspend fun doWork(): Result {
@@ -71,6 +73,13 @@ class SyncWorker @AssistedInject constructor(
             pullRecurringPayments()
             pullEntitlements()
             Log.d(TAG, "Sync succeeded")
+            // After a successful pull, so a newly arrived report is in Room. A failure
+            // here must never turn a good sync into a retry.
+            try {
+                reportNotifier.notifyIfNewReport()
+            } catch (e: Exception) {
+                Log.w(TAG, "Report notification failed", e)
+            }
             Result.success()
         } catch (e: Exception) {
             Log.e(TAG, "Sync failed", e)

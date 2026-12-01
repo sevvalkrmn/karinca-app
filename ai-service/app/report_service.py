@@ -7,8 +7,11 @@ from datetime import date, timedelta
 
 from app.financial_engine import FinancialEngine
 from app.models import ProfileSnapshot
+from app.narration_check import unsupported_numbers
 from app.narrator import narrate
 from app.supabase_client import SupabaseGateway
+
+NARRATION_ATTEMPTS = 2
 
 
 def last_completed_week(today: date) -> tuple[date, date]:
@@ -29,6 +32,7 @@ def generate_all_reports(gateway: SupabaseGateway, llm_api_key: str, llm_model: 
     generated: list[str] = []
     skipped_non_pro: list[str] = []
     failed: list[dict] = []
+    rejected: list[dict] = []
 
     for profile in profiles:
         user_id = profile["id"]
@@ -64,7 +68,19 @@ def generate_all_reports(gateway: SupabaseGateway, llm_api_key: str, llm_model: 
             # Facts + row are already durable at this point — if narrate() fails
             # (timeout, rate limit), the row still exists with narration=null and
             # the client already renders that as "hazırlanıyor" rather than an error.
-            narration = narrate(facts, profile_snapshot, llm_api_key, llm_model)
+            # Every number in the narration must come from facts (narration_check). One
+            # retry, then give up: the row keeps narration=null (shown as "hazırlanıyor")
+            # rather than ever showing the user a number the engine didn't compute.
+            narration = None
+            for _ in range(NARRATION_ATTEMPTS):
+                candidate = narrate(facts, profile_snapshot, llm_api_key, llm_model)
+                bad = unsupported_numbers(candidate, facts, profile_snapshot)
+                if not bad:
+                    narration = candidate
+                    break
+                rejected.append({"user_id": user_id, "unsupported_numbers": bad})
+            if narration is None:
+                continue
             gateway.update_narration(report_id, narration)
             generated.append(user_id)
         except Exception as exc:  # noqa: BLE001 - one user's failure must not stop the batch
@@ -76,4 +92,5 @@ def generate_all_reports(gateway: SupabaseGateway, llm_api_key: str, llm_model: 
         "generated": len(generated),
         "skipped_non_pro": len(skipped_non_pro),
         "failed": failed,
+        "rejected_narrations": rejected,
     }

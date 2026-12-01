@@ -39,7 +39,7 @@ class FakeGateway:
     def fetch_categories_by_ids(self, category_ids):
         return {cid: CATEGORIES[cid] for cid in category_ids if cid in CATEGORIES}
 
-    def fetch_month_expense(self, user_id, as_of):
+    def fetch_total_expense(self, user_id, from_date, to_date):
         return 0.0
 
     def fetch_active_goals(self, user_id):
@@ -112,6 +112,22 @@ class SavingsSuggestionTest(unittest.TestCase):
     def test_no_suggestion_for_an_empty_week(self):
         self.assertIsNone(facts_for([]).savings_suggestion)
 
+
+
+class BudgetStatusTest(unittest.TestCase):
+    def test_budget_status_counts_the_payday_to_payday_period(self):
+        calls = []
+
+        class RecordingGateway(FakeGateway):
+            def fetch_total_expense(self, user_id, from_date, to_date):
+                calls.append((from_date, to_date))
+                return 5_000.0
+
+        profile = dict(PROFILE, income_day_of_month=15)
+        facts = FinancialEngine(RecordingGateway([])).compute_facts("u1", profile, WEEK_START, WEEK_END)
+        # Week ends 29 Nov; with a payday on the 15th the period started 15 Nov.
+        self.assertEqual(calls, [(date(2026, 11, 15), WEEK_END)])
+        self.assertAlmostEqual(facts.budget_status.pct_used, 25)
 
 if __name__ == "__main__":
     unittest.main()
