@@ -9,6 +9,8 @@ lower the balance) on the 1st.
 
 Runs server-side for the same reason the income job does: a client-side "check on
 app open" would risk two devices both creating the same month's payment.
+
+One call handles one page of rows (keyset by id); the caller follows next_cursor.
 """
 
 import uuid
@@ -17,13 +19,21 @@ from datetime import date, datetime
 from app.date_utils import add_month, clamp_day, today_istanbul
 from app.supabase_client import SupabaseGateway
 
+DEFAULT_PAGE_SIZE = 200
 
-def process_recurring_payments(gateway: SupabaseGateway, today: date | None = None) -> dict:
+
+def process_recurring_payments(
+    gateway: SupabaseGateway,
+    today: date | None = None,
+    after: str | None = None,
+    limit: int = DEFAULT_PAGE_SIZE,
+) -> dict:
     today = today or today_istanbul()
     processed: list[str] = []
     failed: list[dict] = []
 
-    for payment in gateway.fetch_active_recurring_payments():
+    page = gateway.fetch_active_recurring_payments_page(after, limit)
+    for payment in page:
         payment_id = payment["id"]
         try:
             last_processed_month_str = payment.get("last_processed_month")
@@ -66,4 +76,9 @@ def process_recurring_payments(gateway: SupabaseGateway, today: date | None = No
         except Exception as exc:  # noqa: BLE001 - one payment's failure must not stop the batch
             failed.append({"payment_id": payment_id, "error": str(exc)})
 
-    return {"date": today.isoformat(), "processed": len(processed), "failed": failed}
+    return {
+        "date": today.isoformat(),
+        "processed": len(processed),
+        "failed": failed,
+        "next_cursor": page[-1]["id"] if len(page) == limit else None,
+    }

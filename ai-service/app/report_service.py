@@ -1,5 +1,7 @@
-"""Orchestrates one cron run: figure out the week, compute facts + narrate for
-every consented user, and make sure one user's failure never stops the batch.
+"""Orchestrates one cron call: figure out the week, compute facts + narrate for one
+page of users (keyset by profile id), and make sure one user's failure never stops
+the batch. Pages are small because every Pro user costs up to NARRATION_ATTEMPTS LLM
+calls; the caller follows next_cursor until it's null.
 """
 
 import uuid
@@ -12,6 +14,7 @@ from app.narrator import narrate
 from app.supabase_client import SupabaseGateway
 
 NARRATION_ATTEMPTS = 2
+DEFAULT_PAGE_SIZE = 5
 
 
 def last_completed_week(today: date) -> tuple[date, date]:
@@ -23,12 +26,21 @@ def last_completed_week(today: date) -> tuple[date, date]:
     return week_start, week_end
 
 
-def generate_all_reports(gateway: SupabaseGateway, llm_api_key: str, llm_model: str) -> dict:
+def generate_all_reports(
+    gateway: SupabaseGateway,
+    llm_api_key: str,
+    llm_model: str,
+    after: str | None = None,
+    limit: int = DEFAULT_PAGE_SIZE,
+) -> dict:
     engine = FinancialEngine(gateway)
     week_start, week_end = last_completed_week(date.today())
 
-    profiles = gateway.fetch_consented_profiles()
-    pro_user_ids = gateway.fetch_pro_user_ids()
+    page = gateway.fetch_profiles_page(after, limit)
+    page_ids = [p["id"] for p in page]
+    consented_ids = gateway.fetch_llm_consented_ids(page_ids)
+    profiles = [p for p in page if p["id"] in consented_ids]
+    pro_user_ids = gateway.fetch_pro_user_ids(page_ids)
     generated: list[str] = []
     skipped_non_pro: list[str] = []
     failed: list[dict] = []
@@ -93,4 +105,5 @@ def generate_all_reports(gateway: SupabaseGateway, llm_api_key: str, llm_model: 
         "skipped_non_pro": len(skipped_non_pro),
         "failed": failed,
         "rejected_narrations": rejected,
+        "next_cursor": page[-1]["id"] if len(page) == limit else None,
     }

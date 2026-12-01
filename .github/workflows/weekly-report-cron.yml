@@ -11,10 +11,12 @@ on:
 jobs:
   trigger-report-generation:
     runs-on: ubuntu-latest
+    env:
+      AI_SERVICE_URL: ${{ secrets.AI_SERVICE_URL }}
+      REPORT_CRON_SECRET: ${{ secrets.REPORT_CRON_SECRET }}
     steps:
-      - name: Call the weekly report generation endpoint
-        run: |
-          curl -sS -X POST "${{ secrets.AI_SERVICE_URL }}/internal/generate-weekly-reports" \
-            -H "X-Cron-Secret: ${{ secrets.REPORT_CRON_SECRET }}" \
-            --max-time 120 \
-            --fail
+      - uses: actions/checkout@v4
+      # A few users per call (each Pro user costs LLM calls); call_paged.sh follows
+      # next_cursor to the end.
+      - name: Weekly report generation (all pages)
+        run: bash .github/scripts/call_paged.sh /internal/generate-weekly-reports 2000

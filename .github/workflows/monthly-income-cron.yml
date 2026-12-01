@@ -14,33 +14,16 @@ on:
 jobs:
   trigger-daily-income:
     runs-on: ubuntu-latest
+    env:
+      AI_SERVICE_URL: ${{ secrets.AI_SERVICE_URL }}
+      REPORT_CRON_SECRET: ${{ secrets.REPORT_CRON_SECRET }}
     steps:
-      # --fail-with-body keeps the service's error response, which is printed into this
-      # log before failing (plain --fail only said "returned error: 500"). The jq check
-      # turns per-user failures, which the service reports inside a 200 response, into
-      # a red run too.
-      - name: Call the income processing endpoint
-        run: |
-          status=0
-          curl -sS -X POST "${{ secrets.AI_SERVICE_URL }}/internal/process-monthly-income" \
-            -H "X-Cron-Secret: ${{ secrets.REPORT_CRON_SECRET }}" \
-            --max-time 120 \
-            --fail-with-body \
-            -o response.json || status=$?
-          cat response.json 2>/dev/null || true
-          echo
-          [ "$status" -eq 0 ] || exit "$status"
-          jq -e '.failed | length == 0' response.json > /dev/null
-      - name: Call the recurring payments processing endpoint
+      - uses: actions/checkout@v4
+      # Each endpoint handles one page of users per call (so a call always fits in its
+      # timeout); call_paged.sh follows next_cursor to the end and prints every page's
+      # response. Per-user failures turn the run red after all pages are done.
+      - name: Income processing (all pages)
+        run: bash .github/scripts/call_paged.sh /internal/process-monthly-income
+      - name: Recurring payments processing (all pages)
         if: ${{ !cancelled() }}
-        run: |
-          status=0
-          curl -sS -X POST "${{ secrets.AI_SERVICE_URL }}/internal/process-recurring-payments" \
-            -H "X-Cron-Secret: ${{ secrets.REPORT_CRON_SECRET }}" \
-            --max-time 120 \
-            --fail-with-body \
-            -o response.json || status=$?
-          cat response.json 2>/dev/null || true
-          echo
-          [ "$status" -eq 0 ] || exit "$status"
-          jq -e '.failed | length == 0' response.json > /dev/null
+        run: bash .github/scripts/call_paged.sh /internal/process-recurring-payments

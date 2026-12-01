@@ -2,7 +2,7 @@ from dotenv import load_dotenv
 
 load_dotenv()  # before importing anything that reads env vars at import time
 
-from fastapi import FastAPI, Header, HTTPException, Request  # noqa: E402
+from fastapi import FastAPI, Header, HTTPException, Query, Request  # noqa: E402
 
 from app.config import load_settings  # noqa: E402
 from app.monthly_income import process_monthly_income  # noqa: E402
@@ -23,26 +23,39 @@ def health() -> dict:
 
 
 @app.post("/internal/generate-weekly-reports")
-def generate_weekly_reports(x_cron_secret: str = Header(default="")) -> dict:
+def generate_weekly_reports(
+    x_cron_secret: str = Header(default=""),
+    after: str | None = None,
+    limit: int = Query(default=5, ge=1, le=50),
+) -> dict:
     # Server-scheduled cron calls this, authenticated by a shared secret — the
-    # Android client never calls this endpoint directly.
+    # Android client never calls this endpoint directly. Paged: the caller repeats
+    # with after=<next_cursor> until next_cursor is null.
     if x_cron_secret != settings.report_cron_secret:
         raise HTTPException(status_code=401, detail="invalid cron secret")
-    return generate_all_reports(gateway, settings.llm_api_key, settings.llm_model)
+    return generate_all_reports(gateway, settings.llm_api_key, settings.llm_model, after=after, limit=limit)
 
 
 @app.post("/internal/process-monthly-income")
-def process_monthly_income_endpoint(x_cron_secret: str = Header(default="")) -> dict:
+def process_monthly_income_endpoint(
+    x_cron_secret: str = Header(default=""),
+    after: str | None = None,
+    limit: int = Query(default=100, ge=1, le=1000),
+) -> dict:
     if x_cron_secret != settings.report_cron_secret:
         raise HTTPException(status_code=401, detail="invalid cron secret")
-    return process_monthly_income(gateway)
+    return process_monthly_income(gateway, after=after, limit=limit)
 
 
 @app.post("/internal/process-recurring-payments")
-def process_recurring_payments_endpoint(x_cron_secret: str = Header(default="")) -> dict:
+def process_recurring_payments_endpoint(
+    x_cron_secret: str = Header(default=""),
+    after: str | None = None,
+    limit: int = Query(default=200, ge=1, le=1000),
+) -> dict:
     if x_cron_secret != settings.report_cron_secret:
         raise HTTPException(status_code=401, detail="invalid cron secret")
-    return process_recurring_payments(gateway)
+    return process_recurring_payments(gateway, after=after, limit=limit)
 
 
 @app.post("/internal/revenuecat-webhook")
