@@ -8,16 +8,30 @@ import com.karinca.app.data.local.dao.OutboxDao
 import com.karinca.app.data.local.entity.GoalEntity
 import com.karinca.app.data.local.entity.OutboxEntity
 import com.karinca.app.data.sync.SyncTable
-import com.karinca.app.domain.GoalProgress
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import java.time.Instant
 import java.time.LocalDate
-import java.time.ZoneId
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
+// A goal plus the real money sitting in its Kumbara compartment.
+data class GoalWithSaved(val goal: GoalEntity, val saved: Double)
+
+sealed interface GoalMoneyResult {
+    data object Ok : GoalMoneyResult
+    // The amount is more than the source holds — nothing was written.
+    data object NotEnoughSpendable : GoalMoneyResult
+    data object NotEnoughInKumbara : GoalMoneyResult
+    data object NotEnoughInGoal : GoalMoneyResult
+}
+
+// Goals are compartments of the Kumbara: a goal's progress is the sum of the ledger rows
+// tagged with its id (see PiggyBankRepository), never a number computed from time.
+// GoalEntity.currentAmount / lastEvaluatedDate are legacy columns from the old time-based
+// model — read once by migrateLegacyAmounts(), never written by this version.
 @Singleton
 class GoalRepository @Inject constructor(
     private val db: KarincaDatabase,
@@ -28,16 +42,14 @@ class GoalRepository @Inject constructor(
 ) {
     fun observeActive(userId: String): Flow<List<GoalEntity>> = goalDao.observeActive(userId)
 
+    fun observeActiveWithSaved(userId: String): Flow<List<GoalWithSaved>> =
+        combine(goalDao.observeActive(userId), piggyBankRepository.observeGoalBalances(userId)) { goals, balances ->
+            goals.map { GoalWithSaved(it, balances[it.id] ?: 0.0) }
+        }
+
     suspend fun get(id: String): GoalEntity? = goalDao.get(id)
 
-    suspend fun create(
-        userId: String,
-        name: String,
-        icon: String,
-        targetAmount: Double,
-        initialAmount: Double,
-        targetDate: LocalDate,
-    ): String {
+    suspend fun create(userId: String, name: String, icon: String, targetAmount: Double, targetDate: LocalDate): String {
         val now = Instant.now()
         val entity = GoalEntity(
             id = UUID.randomUUID().toString(),
@@ -45,7 +57,7 @@ class GoalRepository @Inject constructor(
             name = name,
             icon = icon,
             targetAmount = targetAmount,
-            currentAmount = initialAmount,
+            currentAmount = 0.0,
             targetDate = targetDate,
             createdAt = now,
             updatedAt = now,
@@ -57,44 +69,100 @@ class GoalRepository @Inject constructor(
         return entity.id
     }
 
-    suspend fun updateDetails(
-        id: String,
-        userId: String,
-        name: String,
-        targetAmount: Double,
-        currentAmount: Double,
-        targetDate: LocalDate,
-    ) {
+    suspend fun updateDetails(id: String, userId: String, name: String, targetAmount: Double, targetDate: LocalDate) {
         val existing = requireOwned(id, userId)
         val now = Instant.now()
-        persistAndEnqueue(
-            existing.copy(
-                name = name,
-                targetAmount = targetAmount,
-                currentAmount = currentAmount,
-                targetDate = targetDate,
-                updatedAt = now,
-            ),
-            now,
-        )
+        persistAndEnqueue(existing.copy(name = name, targetAmount = targetAmount, targetDate = targetDate, updatedAt = now), now)
     }
 
-    suspend fun addContribution(id: String, userId: String, amount: Double) {
-        val existing = requireOwned(id, userId)
-        val now = Instant.now()
-        persistAndEnqueue(existing.copy(currentAmount = existing.currentAmount + amount, updatedAt = now), now)
+    // ---- Moving money (amount > 0) ----
+
+    // Harcanabilir → goal.
+    suspend fun deposit(id: String, userId: String, amount: Double): GoalMoneyResult {
+        requireOwned(id, userId)
+        if (amount > spendable(userId) + EPSILON) return GoalMoneyResult.NotEnoughSpendable
+        piggyBankRepository.depositToGoal(userId, id, amount)
+        return GoalMoneyResult.Ok
     }
 
+    // Goal → Harcanabilir.
+    suspend fun release(id: String, userId: String, amount: Double): GoalMoneyResult {
+        requireOwned(id, userId)
+        if (amount > piggyBankRepository.goalBalance(id) + EPSILON) return GoalMoneyResult.NotEnoughInGoal
+        piggyBankRepository.releaseFromGoal(userId, id, amount)
+        return GoalMoneyResult.Ok
+    }
+
+    // Kumbara's free part → goal.
+    suspend fun moveFromKumbara(id: String, userId: String, amount: Double): GoalMoneyResult {
+        requireOwned(id, userId)
+        if (amount > piggyBankRepository.freeBalance(userId) + EPSILON) return GoalMoneyResult.NotEnoughInKumbara
+        piggyBankRepository.transferBetweenKumbaraAndGoal(userId, id, amount, fromGoal = false)
+        return GoalMoneyResult.Ok
+    }
+
+    // Goal → Kumbara's free part.
+    suspend fun moveToKumbara(id: String, userId: String, amount: Double): GoalMoneyResult {
+        requireOwned(id, userId)
+        if (amount > piggyBankRepository.goalBalance(id) + EPSILON) return GoalMoneyResult.NotEnoughInGoal
+        piggyBankRepository.transferBetweenKumbaraAndGoal(userId, id, amount, fromGoal = true)
+        return GoalMoneyResult.Ok
+    }
+
+    // The edit sheet's "Mevcut Tutar" field: the difference becomes a deposit from (or a
+    // release back to) Harcanabilir, so the goal shows exactly what the user typed.
+    suspend fun setSaved(id: String, userId: String, newSaved: Double): GoalMoneyResult {
+        val delta = newSaved - piggyBankRepository.goalBalance(id)
+        return when {
+            delta > EPSILON -> deposit(id, userId, delta)
+            delta < -EPSILON -> release(id, userId, -delta)
+            else -> GoalMoneyResult.Ok
+        }
+    }
+
+    // ---- Lifecycle ----
+
+    // The user reached the goal and goes to spend it: its money goes back to Harcanabilir
+    // (the purchase itself is a normal expense transaction).
     suspend fun complete(id: String, userId: String) {
         val existing = requireOwned(id, userId)
         val now = Instant.now()
-        persistAndEnqueue(existing.copy(completedAt = now, updatedAt = now), now)
+        db.withTransaction {
+            val saved = piggyBankRepository.goalBalance(id)
+            if (saved > EPSILON) piggyBankRepository.releaseFromGoal(userId, id, saved)
+            persistAndEnqueue(existing.copy(completedAt = now, updatedAt = now), now)
+        }
     }
 
+    // Deleting a goal never loses money: whatever it held returns to the Kumbara's free part.
     suspend fun softDelete(id: String, userId: String) {
         val existing = requireOwned(id, userId)
         val now = Instant.now()
-        persistAndEnqueue(existing.copy(deletedAt = now, updatedAt = now), now)
+        db.withTransaction {
+            val saved = piggyBankRepository.goalBalance(id)
+            if (saved > EPSILON) piggyBankRepository.transferBetweenKumbaraAndGoal(userId, id, saved, fromGoal = true)
+            persistAndEnqueue(existing.copy(deletedAt = now, updatedAt = now), now)
+        }
+    }
+
+    // One-time move to the compartment model: an active goal's old "saved so far"
+    // (GoalEntity.currentAmount, a time-based figure that was held back from Harcanabilir)
+    // becomes real money in its compartment. The entry id is derived from the goal id, so
+    // this is idempotent — on this device across app opens, and across devices (the
+    // server keeps the first copy; see SyncWorker's ignoreDuplicates push).
+    suspend fun migrateLegacyAmounts(userId: String) {
+        for (goal in goalDao.observeActive(userId).first()) {
+            if (goal.currentAmount <= EPSILON) continue
+            val entryId = legacyEntryId(goal.id)
+            if (piggyBankRepository.entryExists(entryId)) continue
+            piggyBankRepository.depositToGoal(userId, goal.id, goal.currentAmount, entryId)
+        }
+    }
+
+    private suspend fun spendable(userId: String): Double {
+        val income = transactionRepository.observeAllTimeTotal(userId, CategoryKind.INCOME).first()
+        val expense = transactionRepository.observeAllTimeTotal(userId, CategoryKind.EXPENSE).first()
+        return piggyBankRepository.unreservedBalance(userId, transactionBalance = income - expense)
     }
 
     private suspend fun requireOwned(id: String, userId: String): GoalEntity {
@@ -118,43 +186,10 @@ class GoalRepository @Inject constructor(
         }
     }
 
-    // Ratchets each active goal's real, verified progress forward by however many full
-    // days have elapsed since it was last checked — but only for days the user's money
-    // (total minus the Kumbara, the same pool Home's "Harcanabilir" uses) can still back.
-    // Oldest goal first, sharing one running pool (see GoalProgress). A goal the money
-    // can't currently back is never deleted: it just pauses and catches up later.
-    suspend fun evaluateProgress(userId: String) {
-        val today = LocalDate.now()
-        val goals = goalDao.observeActive(userId).first().sortedBy { it.createdAt }
-        if (goals.isEmpty()) return
+    companion object {
+        private const val EPSILON = 0.005
 
-        val income = transactionRepository.observeAllTimeTotal(userId, CategoryKind.INCOME).first()
-        val expense = transactionRepository.observeAllTimeTotal(userId, CategoryKind.EXPENSE).first()
-        val available = piggyBankRepository.unreservedBalance(userId, transactionBalance = income - expense)
-
-        val inputs = goals.map { goal ->
-            GoalProgress.Input(
-                id = goal.id,
-                startDate = goal.createdAt.atZone(ZoneId.systemDefault()).toLocalDate(),
-                targetDate = goal.targetDate,
-                targetAmount = goal.targetAmount,
-                currentAmount = goal.currentAmount,
-                lastEvaluatedDate = goal.lastEvaluatedDate,
-            )
-        }
-        val goalsById = goals.associateBy { it.id }
-        for (result in GoalProgress.evaluate(inputs, available, today)) {
-            val goal = goalsById.getValue(result.id)
-            if (result.lastEvaluatedDate == goal.lastEvaluatedDate) continue
-            val now = Instant.now()
-            persistAndEnqueue(
-                goal.copy(
-                    currentAmount = result.currentAmount,
-                    lastEvaluatedDate = result.lastEvaluatedDate,
-                    updatedAt = now,
-                ),
-                now,
-            )
-        }
+        fun legacyEntryId(goalId: String): String =
+            UUID.nameUUIDFromBytes("$goalId:legacy_goal_amount".toByteArray()).toString()
     }
 }

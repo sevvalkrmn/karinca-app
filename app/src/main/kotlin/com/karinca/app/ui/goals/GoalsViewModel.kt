@@ -2,53 +2,60 @@ package com.karinca.app.ui.goals
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.karinca.app.data.local.CategoryKind
 import com.karinca.app.data.local.entity.GoalEntity
 import com.karinca.app.data.repository.AuthRepository
+import com.karinca.app.data.repository.GoalMoneyResult
 import com.karinca.app.data.repository.GoalRepository
-import com.karinca.app.data.repository.PiggyBankRepository
-import com.karinca.app.data.repository.TransactionRepository
+import com.karinca.app.data.repository.GoalWithSaved
 import com.karinca.app.data.sync.SyncScheduler
+import com.karinca.app.domain.GoalPlan
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.time.Instant
 import java.time.LocalDate
+import java.time.ZoneId
 import javax.inject.Inject
 
 // Every goal defaults to the same icon — no icon-picker UI has been designed yet, so
 // letting the user choose one per goal isn't possible without inventing that screen.
 const val DEFAULT_GOAL_ICON = "savings"
 
+// What a goal card needs: the goal, the real money in its Kumbara compartment, and the
+// coaching numbers derived from it ("haftada ₺X", behind/reached/overdue).
+data class GoalCardState(val goal: GoalEntity, val plan: GoalPlan.Result) {
+    val saved: Double get() = plan.saved
+}
+
+fun GoalWithSaved.toCardState(today: LocalDate = LocalDate.now()) = GoalCardState(
+    goal = goal,
+    plan = GoalPlan.evaluate(
+        targetAmount = goal.targetAmount,
+        saved = saved,
+        startDate = goal.createdAt.atZone(ZoneId.systemDefault()).toLocalDate(),
+        targetDate = goal.targetDate,
+        today = today,
+    ),
+)
+
 sealed interface GoalsEvent {
     data object Created : GoalsEvent
-    // The goal, as proposed, would push spendableBalance (Home's "Harcanabilir Bakiye")
-    // below zero — refused rather than letting the user's paced budget go negative.
-    data object InsufficientBudget : GoalsEvent
-    // Budget is sufficient, but the user should see exactly how much this commits them to
-    // per day before it's actually created — confirmAddGoal() does the real write.
-    data class ConfirmDailyAmount(
-        val dailyAmount: Double,
-        val name: String,
-        val targetAmount: Double,
-        val targetDate: LocalDate,
-    ) : GoalsEvent
+    // A money move asked for more than its source holds; nothing was written.
+    data object InsufficientBudget : GoalsEvent      // more than Harcanabilir
+    data object InsufficientKumbara : GoalsEvent     // more than the Kumbara's free part
+    data object InsufficientGoalBalance : GoalsEvent // more than the goal holds
 }
 
 @HiltViewModel
 class GoalsViewModel @Inject constructor(
-    private val authRepository: AuthRepository,
+    authRepository: AuthRepository,
     private val goalRepository: GoalRepository,
-    private val piggyBankRepository: PiggyBankRepository,
-    private val transactionRepository: TransactionRepository,
     private val syncScheduler: SyncScheduler,
 ) : ViewModel() {
 
@@ -58,77 +65,45 @@ class GoalsViewModel @Inject constructor(
     // there really are no goals." Without this distinction the screen would show the empty
     // state's mascot/copy for a beat on every open before Room's first real emission
     // arrives, even when goals already exist.
-    val goals: StateFlow<List<GoalEntity>?> =
-        (userId?.let(goalRepository::observeActive) ?: flowOf(emptyList()))
+    val goals: StateFlow<List<GoalCardState>?> =
+        (userId?.let(goalRepository::observeActiveWithSaved) ?: flowOf(emptyList()))
+            .map { list -> list.map { it.toCardState() } }
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
     private val _events = MutableSharedFlow<GoalsEvent>()
     val events: SharedFlow<GoalsEvent> = _events.asSharedFlow()
 
-    init {
-        // Re-runs the same check AppEntryViewModel already did at app open — idempotent if
-        // nothing changed since, but keeps progress current while the screen is open.
-        val uid = userId
-        if (uid != null) {
-            viewModelScope.launch { goalRepository.evaluateProgress(uid) }
-        }
-    }
-
+    // Creating a goal reserves nothing any more — money only moves when the user puts
+    // some in — so there's no budget gate or confirmation step.
     fun addGoal(name: String, targetAmount: Double, targetDate: LocalDate) {
         val uid = userId ?: return
         viewModelScope.launch {
-            val today = LocalDate.now()
-            val proposed = buildProposedGoal(uid, name, targetAmount, targetDate)
-            if (wouldGoNegative(uid, proposed)) {
-                _events.emit(GoalsEvent.InsufficientBudget)
-                return@launch
-            }
-            _events.emit(
-                GoalsEvent.ConfirmDailyAmount(
-                    dailyAmount = proposed.pacedAmount(today),
-                    name = name,
-                    targetAmount = targetAmount,
-                    targetDate = targetDate,
-                ),
-            )
-        }
-    }
-
-    // Only called once the user has seen the daily-amount confirmation and agreed to it.
-    fun confirmAddGoal(name: String, targetAmount: Double, targetDate: LocalDate) {
-        val uid = userId ?: return
-        viewModelScope.launch {
-            goalRepository.create(uid, name, DEFAULT_GOAL_ICON, targetAmount, initialAmount = 0.0, targetDate)
+            goalRepository.create(uid, name, DEFAULT_GOAL_ICON, targetAmount, targetDate)
             syncScheduler.requestImmediateSync()
             _events.emit(GoalsEvent.Created)
         }
     }
 
-    private fun buildProposedGoal(userId: String, name: String, targetAmount: Double, targetDate: LocalDate): GoalEntity {
-        val now = Instant.now()
-        return GoalEntity(
-            id = "",
-            userId = userId,
-            name = name,
-            icon = DEFAULT_GOAL_ICON,
-            targetAmount = targetAmount,
-            currentAmount = 0.0,
-            targetDate = targetDate,
-            createdAt = now,
-            updatedAt = now,
-            deletedAt = null,
-            completedAt = null,
-            lastEvaluatedDate = null,
-        )
-    }
-
+    // currentAmount is what the user typed into "Mevcut Tutar"; the difference is moved
+    // between Harcanabilir and the goal (GoalRepository.setSaved).
     fun updateGoal(id: String, name: String, targetAmount: Double, currentAmount: Double, targetDate: LocalDate) {
         val uid = userId ?: return
         viewModelScope.launch {
-            goalRepository.updateDetails(id, uid, name, targetAmount, currentAmount, targetDate)
+            goalRepository.updateDetails(id, uid, name, targetAmount, targetDate)
+            report(goalRepository.setSaved(id, uid, currentAmount))
             syncScheduler.requestImmediateSync()
         }
     }
+
+    // ---- Money moves (wired to UI once the design for them arrives) ----
+
+    fun depositToGoal(id: String, amount: Double) = move { uid -> goalRepository.deposit(id, uid, amount) }
+
+    fun releaseFromGoal(id: String, amount: Double) = move { uid -> goalRepository.release(id, uid, amount) }
+
+    fun moveFromKumbara(id: String, amount: Double) = move { uid -> goalRepository.moveFromKumbara(id, uid, amount) }
+
+    fun moveToKumbara(id: String, amount: Double) = move { uid -> goalRepository.moveToKumbara(id, uid, amount) }
 
     fun completeGoal(id: String) {
         val uid = userId ?: return
@@ -146,15 +121,20 @@ class GoalsViewModel @Inject constructor(
         }
     }
 
-    // Same math as Home's "Harcanabilir" (MoneyMath.spendableBalance) with the proposed
-    // goal folded in, so we can tell — before ever writing it — whether adding it would
-    // drop that number below zero.
-    private suspend fun wouldGoNegative(userId: String, proposedGoal: GoalEntity): Boolean {
-        val today = LocalDate.now()
-        val income = transactionRepository.observeAllTimeTotal(userId, CategoryKind.INCOME).first()
-        val expense = transactionRepository.observeAllTimeTotal(userId, CategoryKind.EXPENSE).first()
-        val available = piggyBankRepository.unreservedBalance(userId, transactionBalance = income - expense)
-        val reserved = goals.value.orEmpty().sumOf { it.pacedAmount(today) } + proposedGoal.pacedAmount(today)
-        return available - reserved < 0.0
+    private fun move(block: suspend (String) -> GoalMoneyResult) {
+        val uid = userId ?: return
+        viewModelScope.launch {
+            report(block(uid))
+            syncScheduler.requestImmediateSync()
+        }
+    }
+
+    private suspend fun report(result: GoalMoneyResult) {
+        when (result) {
+            GoalMoneyResult.Ok -> Unit
+            GoalMoneyResult.NotEnoughSpendable -> _events.emit(GoalsEvent.InsufficientBudget)
+            GoalMoneyResult.NotEnoughInKumbara -> _events.emit(GoalsEvent.InsufficientKumbara)
+            GoalMoneyResult.NotEnoughInGoal -> _events.emit(GoalsEvent.InsufficientGoalBalance)
+        }
     }
 }

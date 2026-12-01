@@ -44,7 +44,19 @@ enum class PiggyBankEntryReason(val value: String) {
     OVERSPEND_REVERSAL("overspend_reversal"),
     // The user chose "Kumbaraya At" instead of "Mevcut Bütçeye Ekle" when logging a
     // new income — no transaction is created for it, this deposit is the only record.
-    MANUAL_DEPOSIT("manual_deposit");
+    MANUAL_DEPOSIT("manual_deposit"),
+
+    // ---- Goal compartments (rows carry goalId; see PiggyBankEntryEntity) ----
+    // Spendable money the user put aside into a goal (+, goalId set). Like
+    // salary_limit_diff, it's carved out of the transaction balance.
+    GOAL_DEPOSIT("goal_deposit"),
+    // Money moving between the Kumbara's free part and a goal. Always written as a
+    // balanced pair in one DB transaction (−X on one side, +X on the other), so the
+    // Kumbara total never changes.
+    GOAL_TRANSFER("goal_transfer"),
+    // Money leaving a goal back to spendable money (−, goalId set) — e.g. when a goal is
+    // completed and the user goes to spend it.
+    GOAL_RELEASE("goal_release");
 
     companion object {
         fun fromValue(value: String): PiggyBankEntryReason = entries.first { it.value == value }

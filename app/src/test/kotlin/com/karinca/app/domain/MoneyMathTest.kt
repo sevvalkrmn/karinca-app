@@ -14,7 +14,6 @@ class MoneyMathTest {
             transactionBalance = 30_000.0,
             manualKumbaraDeposits = 0.0,
             kumbaraBalance = 10_000.0,
-            goalReservations = 0.0,
         )
         assertEquals(20_000.0, spendable, delta)
         assertEquals(30_000.0, MoneyMath.totalBalance(30_000.0, 0.0), delta)
@@ -28,7 +27,6 @@ class MoneyMathTest {
             transactionBalance = 1_000.0,
             manualKumbaraDeposits = 500.0,
             kumbaraBalance = 500.0,
-            goalReservations = 0.0,
         )
         assertEquals(1_000.0, spendable, delta)
         assertEquals(1_500.0, MoneyMath.totalBalance(1_000.0, 500.0), delta)
@@ -36,16 +34,34 @@ class MoneyMathTest {
 
     @Test
     fun `overspend covered by Kumbara leaves spendable unchanged`() {
-        val before = MoneyMath.spendableBalance(1_000.0, 500.0, 500.0, 0.0)
+        val before = MoneyMath.spendableBalance(1_000.0, 500.0, 500.0)
         // 300 expense (transaction) paid out of the Kumbara (−300 withdrawal entry).
-        val after = MoneyMath.spendableBalance(700.0, 500.0, 200.0, 0.0)
+        val after = MoneyMath.spendableBalance(700.0, 500.0, 200.0)
         assertEquals(before, after, delta)
     }
 
     @Test
-    fun `goal reservations come out of spendable`() {
-        val spendable = MoneyMath.spendableBalance(30_000.0, 0.0, 10_000.0, goalReservations = 1_500.0)
+    fun `putting spendable money into a goal moves it into the Kumbara`() {
+        // 30.000 salary, 10.000 Kumbara; user puts 1.500 into a goal (+1.500 goal_deposit).
+        val spendable = MoneyMath.spendableBalance(30_000.0, 0.0, kumbaraBalance = 11_500.0)
         assertEquals(18_500.0, spendable, delta)
+        assertEquals(30_000.0, MoneyMath.totalBalance(30_000.0, 0.0), delta)
+    }
+
+    @Test
+    fun `moving free Kumbara money into a goal changes nothing spendable`() {
+        // A goal_transfer pair (−500 free, +500 goal) leaves the Kumbara total as it was.
+        assertEquals(
+            MoneyMath.spendableBalance(30_000.0, 0.0, 10_000.0),
+            MoneyMath.spendableBalance(30_000.0, 0.0, 10_000.0 - 500.0 + 500.0),
+            delta,
+        )
+    }
+
+    @Test
+    fun `overspend never reaches into goal compartments`() {
+        // Kumbara 10.000 of which 9.000 sits in goals → only 1.000 can cover an overage.
+        assertEquals(1_000.0, MoneyMath.kumbaraWithdrawal(overage = 2_500.0, freeKumbaraBalance = 1_000.0), delta)
     }
 
     @Test
@@ -65,8 +81,8 @@ class MoneyMathTest {
 
     @Test
     fun `kumbaraWithdrawal never exceeds what the Kumbara holds`() {
-        assertEquals(200.0, MoneyMath.kumbaraWithdrawal(overage = 1_000.0, kumbaraBalance = 200.0), delta)
-        assertEquals(300.0, MoneyMath.kumbaraWithdrawal(overage = 300.0, kumbaraBalance = 5_000.0), delta)
+        assertEquals(200.0, MoneyMath.kumbaraWithdrawal(overage = 1_000.0, freeKumbaraBalance = 200.0), delta)
+        assertEquals(300.0, MoneyMath.kumbaraWithdrawal(overage = 300.0, freeKumbaraBalance = 5_000.0), delta)
     }
 
     @Test

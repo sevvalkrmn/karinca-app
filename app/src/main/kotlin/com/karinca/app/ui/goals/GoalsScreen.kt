@@ -98,16 +98,16 @@ fun GoalsScreen(
 ) {
     val goals by viewModel.goals.collectAsStateWithLifecycle()
     var showAddDialog by remember { mutableStateOf(false) }
-    var editingGoal by remember { mutableStateOf<GoalEntity?>(null) }
+    var editingGoal by remember { mutableStateOf<GoalCardState?>(null) }
     var showInsufficientBudgetWarning by remember { mutableStateOf(false) }
-    var pendingConfirmation by remember { mutableStateOf<GoalsEvent.ConfirmDailyAmount?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
                 GoalsEvent.Created -> showAddDialog = false
                 GoalsEvent.InsufficientBudget -> showInsufficientBudgetWarning = true
-                is GoalsEvent.ConfirmDailyAmount -> pendingConfirmation = event
+                // Only the not-yet-designed Kumbara ↔ goal moves can raise these.
+                GoalsEvent.InsufficientKumbara, GoalsEvent.InsufficientGoalBalance -> Unit
             }
         }
     }
@@ -170,11 +170,11 @@ fun GoalsScreen(
                 modifier = Modifier.fillMaxWidth().padding(padding),
             ) {
                 item(key = "add_goal") { AddGoalButton(onClick = { showAddDialog = true }) }
-                items(currentGoals, key = { it.id }) { goal ->
+                items(currentGoals, key = { it.goal.id }) { card ->
                     GoalCard(
-                        goal = goal,
-                        onClick = { editingGoal = goal },
-                        onComplete = { viewModel.completeGoal(goal.id) },
+                        card = card,
+                        onClick = { editingGoal = card },
+                        onComplete = { viewModel.completeGoal(card.goal.id) },
                     )
                 }
             }
@@ -193,20 +193,11 @@ fun GoalsScreen(
             InsufficientBudgetDialog(onDismiss = { showInsufficientBudgetWarning = false })
         }
 
-        pendingConfirmation?.let { confirmation ->
-            ConfirmDailyAmountDialog(
-                dailyAmount = confirmation.dailyAmount,
-                onConfirm = {
-                    viewModel.confirmAddGoal(confirmation.name, confirmation.targetAmount, confirmation.targetDate)
-                    pendingConfirmation = null
-                },
-                onDismiss = { pendingConfirmation = null },
-            )
-        }
-
-        editingGoal?.let { goal ->
+        editingGoal?.let { card ->
+            val goal = card.goal
             EditGoalSheet(
                 goal = goal,
+                saved = card.saved,
                 onDismiss = { editingGoal = null },
                 onSave = { name, target, current, targetDate ->
                     viewModel.updateGoal(goal.id, name, target, current, targetDate)
@@ -230,10 +221,12 @@ private fun AddGoalButton(onClick: () -> Unit) {
 }
 
 @Composable
-private fun GoalCard(goal: GoalEntity, onClick: () -> Unit, onComplete: () -> Unit) {
-    val savedSoFar = goal.displayedCurrentAmount()
-    val percent = if (goal.targetAmount > 0) (savedSoFar / goal.targetAmount * 100.0) else 0.0
-    val remaining = (goal.targetAmount - savedSoFar).coerceAtLeast(0.0)
+private fun GoalCard(card: GoalCardState, onClick: () -> Unit, onComplete: () -> Unit) {
+    // card.plan also carries weeklyNeeded / isBehind / isOverdue — shown once the card's
+    // design for them arrives.
+    val goal = card.goal
+    val percent = if (goal.targetAmount > 0) (card.saved / goal.targetAmount * 100.0) else 0.0
+    val remaining = card.plan.remaining
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -318,13 +311,14 @@ private class GoalAmountField(val text: String, val onTextChange: (String) -> Un
 @Composable
 private fun EditGoalSheet(
     goal: GoalEntity,
+    saved: Double,
     onDismiss: () -> Unit,
     onSave: (String, Double, Double, LocalDate) -> Unit,
     onDelete: () -> Unit,
 ) {
     var name by remember(goal.id) { mutableStateOf(goal.name) }
     var targetText by remember(goal.id) { mutableStateOf(formatPlain(goal.targetAmount)) }
-    var currentText by remember(goal.id) { mutableStateOf(formatPlain(goal.currentAmount)) }
+    var currentText by remember(goal.id) { mutableStateOf(formatPlain(Math.round(saved * 100) / 100.0)) }
     var targetDate by remember(goal.id) { mutableStateOf<LocalDate?>(goal.targetDate) }
     val target = targetText.replace(',', '.').toDoubleOrNull()
     val current = currentText.replace(',', '.').toDoubleOrNull()
@@ -523,27 +517,6 @@ private fun filterAmountInput(raw: String): String {
         }
     }
     return sb.toString()
-}
-
-@Composable
-private fun ConfirmDailyAmountDialog(dailyAmount: Double, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text("Bu hedefi onaylıyor musun?") },
-        text = {
-            Text(
-                "Bu hedef için hesabından her gün ${turkishCurrencyFormat.format(dailyAmount)} eksilecek (harcanabilir bakiyenden ayrılacak). Yine de oluşturmak istiyor musun?",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        confirmButton = {
-            Button(onClick = onConfirm) { Text("Oluştur") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Vazgeç") }
-        },
-    )
 }
 
 @Composable

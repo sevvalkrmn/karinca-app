@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.karinca.app.data.local.CategoryKind
 import com.karinca.app.data.local.entity.CategoryEntity
-import com.karinca.app.data.local.entity.GoalEntity
 import com.karinca.app.data.local.entity.ProfileEntity
 import com.karinca.app.data.local.entity.TransactionEntity
 import com.karinca.app.data.repository.AuthRepository
@@ -14,6 +13,8 @@ import com.karinca.app.data.repository.PiggyBankRepository
 import com.karinca.app.data.repository.ProfileRepository
 import com.karinca.app.data.repository.TransactionRepository
 import com.karinca.app.domain.MoneyMath
+import com.karinca.app.ui.goals.GoalCardState
+import com.karinca.app.ui.goals.toCardState
 import com.karinca.app.ui.transactions.ComparisonPeriod
 import com.karinca.app.ui.transactions.DateRanges
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -39,16 +40,14 @@ private data class BalanceInfo(
 private data class HomePartial(
     val state: HomeUiState,
     val transactionBalance: Double,
-    val goalReservations: Double,
 )
 
 data class HomeUiState(
     val displayName: String? = null,
     // "Mevcut Bakiye": all the user's money, Kumbara included (MoneyMath.totalBalance).
     val balance: Double = 0.0,
-    // "Harcanabilir": total money minus the Kumbara, minus what active goals are paced to
-    // hold by today (MoneyMath.spendableBalance). Neither deduction is a real transaction,
-    // just a display nudge.
+    // "Harcanabilir": total money minus the Kumbara, goal compartments included
+    // (MoneyMath.spendableBalance).
     val spendableBalance: Double = 0.0,
     val balanceTrendPercent: Double? = null,
     val dailyExpense: Double = 0.0,
@@ -58,7 +57,7 @@ data class HomeUiState(
     // of whether the user labeled that reference a "Limit" or a "Goal" — the home card
     // always reads as a plain budget-usage percentage, with no branching on referenceType.
     val budgetPercent: Double? = null,
-    val topGoals: List<GoalEntity> = emptyList(),
+    val topGoals: List<GoalCardState> = emptyList(),
     val recentTransactions: List<TransactionWithCategory> = emptyList(),
     val isLoading: Boolean = true,
 )
@@ -114,11 +113,11 @@ class HomeViewModel @Inject constructor(
                 balanceInfo,
                 previousMonthNet,
                 profileRepository.observe(uid),
-                goalRepository.observeActive(uid),
+                goalRepository.observeActiveWithSaved(uid),
                 recentWithCategory,
             ) { balance, prevNet, profile, goals, recent ->
                 val trend = if (prevNet > 0) (balance.monthNet - prevNet) / prevNet * 100.0 else null
-                val topGoals = goals.sortedBy { it.targetDate }.take(2)
+                val topGoals = goals.sortedBy { it.goal.targetDate }.take(2).map { it.toCardState(today) }
                 // balance/spendableBalance are filled in by the outer combine below, once
                 // the Kumbara flows join in — they need MoneyMath's whole money model.
                 val state = HomeUiState(
@@ -134,7 +133,6 @@ class HomeViewModel @Inject constructor(
                 HomePartial(
                     state = state,
                     transactionBalance = balance.balance,
-                    goalReservations = goals.sumOf { it.pacedAmount(today) },
                 )
             }
 
@@ -165,7 +163,6 @@ class HomeViewModel @Inject constructor(
                         transactionBalance = partial.transactionBalance,
                         manualKumbaraDeposits = manualDeposits,
                         kumbaraBalance = piggyBalance,
-                        goalReservations = partial.goalReservations,
                     ),
                     displayName = authRepository.currentUserFirstNameOrNull()?.trim()?.takeIf { it.isNotBlank() },
                 )

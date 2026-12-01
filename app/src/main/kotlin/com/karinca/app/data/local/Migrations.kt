@@ -23,4 +23,12 @@ val MIGRATION_12_13 = object : Migration(12, 13) {
     }
 }
 
-val ALL_MIGRATIONS = arrayOf(MIGRATION_11_12, MIGRATION_12_13)
+// Phase 4: goals become compartments of the Kumbara — a ledger row may now belong to a goal.
+val MIGRATION_13_14 = object : Migration(13, 14) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE piggy_bank_entries ADD COLUMN goalId TEXT")
+        db.execSQL("CREATE INDEX IF NOT EXISTS index_piggy_bank_entries_goalId ON piggy_bank_entries (goalId)")
+    }
+}
+
+val ALL_MIGRATIONS = arrayOf(MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14)

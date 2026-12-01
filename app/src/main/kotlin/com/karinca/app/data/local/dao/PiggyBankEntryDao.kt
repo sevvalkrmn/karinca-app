@@ -6,6 +6,8 @@ import androidx.room.Upsert
 import com.karinca.app.data.local.entity.PiggyBankEntryEntity
 import kotlinx.coroutines.flow.Flow
 
+data class GoalBalance(val goalId: String, val saved: Double)
+
 @Dao
 interface PiggyBankEntryDao {
 
@@ -16,6 +18,17 @@ interface PiggyBankEntryDao {
     // Kumbara-destination recurring incomes) — see MoneyMath for why this matters.
     @Query("SELECT COALESCE(SUM(amount), 0) FROM piggy_bank_entries WHERE userId = :userId AND reason = 'manual_deposit'")
     fun observeManualDepositTotal(userId: String): Flow<Double>
+
+    // The Kumbara's free part: everything not sitting in a goal compartment. Only this
+    // part can cover an overspend — goal money is never touched automatically.
+    @Query("SELECT COALESCE(SUM(amount), 0) FROM piggy_bank_entries WHERE userId = :userId AND goalId IS NULL")
+    fun observeFreeBalance(userId: String): Flow<Double>
+
+    @Query("SELECT goalId, SUM(amount) AS saved FROM piggy_bank_entries WHERE userId = :userId AND goalId IS NOT NULL GROUP BY goalId")
+    fun observeGoalBalances(userId: String): Flow<List<GoalBalance>>
+
+    @Query("SELECT COALESCE(SUM(amount), 0) FROM piggy_bank_entries WHERE goalId = :goalId")
+    suspend fun goalBalance(goalId: String): Double
 
     @Query("SELECT * FROM piggy_bank_entries WHERE userId = :userId ORDER BY createdAt DESC")
     fun observeAll(userId: String): Flow<List<PiggyBankEntryEntity>>
