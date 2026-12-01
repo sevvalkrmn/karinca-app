@@ -101,7 +101,6 @@ fun GoalsScreen(
     var editingGoal by remember { mutableStateOf<GoalEntity?>(null) }
     var showInsufficientBudgetWarning by remember { mutableStateOf(false) }
     var pendingConfirmation by remember { mutableStateOf<GoalsEvent.ConfirmDailyAmount?>(null) }
-    var failedGoalNames by remember { mutableStateOf<List<String>?>(null) }
 
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
@@ -109,7 +108,6 @@ fun GoalsScreen(
                 GoalsEvent.Created -> showAddDialog = false
                 GoalsEvent.InsufficientBudget -> showInsufficientBudgetWarning = true
                 is GoalsEvent.ConfirmDailyAmount -> pendingConfirmation = event
-                is GoalsEvent.GoalsFailed -> failedGoalNames = event.names
             }
         }
     }
@@ -204,10 +202,6 @@ fun GoalsScreen(
                 },
                 onDismiss = { pendingConfirmation = null },
             )
-        }
-
-        failedGoalNames?.let { names ->
-            GoalFailedDialog(names = names, onDismiss = { failedGoalNames = null })
         }
 
         editingGoal?.let { goal ->
@@ -571,38 +565,6 @@ private fun InsufficientBudgetDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 Text(
                     "Bu hedefi eklersen harcanabilir bütçen 0 TL'nin altına düşer. Karınca kararınca — önce mevcut dengeni koruyalım, sonra hedefe bakarız.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Anladım") }
-        },
-    )
-}
-
-@Composable
-private fun GoalFailedDialog(names: List<String>, onDismiss: () -> Unit) {
-    val nameList = names.joinToString(", ") { "\"$it\"" }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Text("Hedefini gerçekleştiremedin", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
-        },
-        text = {
-            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceContainerLowest,
-                    modifier = Modifier.size(120.dp),
-                ) {
-                    MascotWaveVideo(rawResId = R.raw.karinca_sad)
-                }
-                Spacer(Modifier.height(16.dp))
-                Text(
-                    "$nameList hedefini gerçekleştiremedin — bütçen yetmediği için hedefi kaldırdık.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

@@ -16,9 +16,13 @@ class SupabaseGateway:
         self._client: Client = create_client(url, service_role_key)
 
     def fetch_consented_profiles(self) -> list[dict]:
-        """Users with both a completed profile AND recorded KVKK consent — the two
-        gates required before a report is worth generating at all."""
-        consented_ids = {row["id"] for row in self._client.table("consents").select("id").execute().data}
+        """Users with a completed profile AND the optional AI-processing consent
+        (consents.llm_consent_at set) — a report sends their aggregated summary to the
+        LLM provider, so a user who declined it is never processed here."""
+        consented_ids = {
+            row["id"]
+            for row in self._client.table("consents").select("id").not_.is_("llm_consent_at", "null").execute().data
+        }
         profiles = self._client.table("profiles").select("*").execute().data
         return [p for p in profiles if p["id"] in consented_ids]
 

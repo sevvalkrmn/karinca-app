@@ -13,6 +13,7 @@ import com.karinca.app.data.repository.GoalRepository
 import com.karinca.app.data.repository.PiggyBankRepository
 import com.karinca.app.data.repository.ProfileRepository
 import com.karinca.app.data.repository.TransactionRepository
+import com.karinca.app.domain.MoneyMath
 import com.karinca.app.ui.transactions.ComparisonPeriod
 import com.karinca.app.ui.transactions.DateRanges
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -33,14 +34,20 @@ private data class BalanceInfo(
     val dailyExpense: Double,
 )
 
+// Everything Home needs before the Kumbara flows join in (see the outer combine).
+private data class HomePartial(
+    val state: HomeUiState,
+    val transactionBalance: Double,
+    val goalReservations: Double,
+)
+
 data class HomeUiState(
     val displayName: String? = null,
+    // "Mevcut Bakiye": all the user's money, Kumbara included (MoneyMath.totalBalance).
     val balance: Double = 0.0,
-    // Real balance minus what active goals should have accumulated by today at a steady
-    // daily pace toward their target date, minus whatever's already sitting in Kumbara —
-    // money already set aside isn't "spendable" even though it's still part of the raw
-    // income/expense balance below. Neither deduction is a real transaction (goal pacing
-    // never touches `balance`; Kumbara already has its own ledger), just a display nudge.
+    // "Harcanabilir": total money minus the Kumbara, minus what active goals are paced to
+    // hold by today (MoneyMath.spendableBalance). Neither deduction is a real transaction,
+    // just a display nudge.
     val spendableBalance: Double = 0.0,
     val balanceTrendPercent: Double? = null,
     val dailyExpense: Double = 0.0,
@@ -111,12 +118,9 @@ class HomeViewModel @Inject constructor(
             ) { balance, prevNet, profile, goals, recent ->
                 val trend = if (prevNet > 0) (balance.monthNet - prevNet) / prevNet * 100.0 else null
                 val topGoals = goals.sortedBy { it.targetDate }.take(2)
-                val reservedForGoals = goals.sumOf { it.pacedAmount(today) }
-                HomeUiState(
-                    balance = balance.balance,
-                    // Kumbara balance isn't known inside this combine — subtracted in the
-                    // outer combine below, once piggyBankRepository's flow joins in.
-                    spendableBalance = balance.balance - reservedForGoals,
+                // balance/spendableBalance are filled in by the outer combine below, once
+                // the Kumbara flows join in — they need MoneyMath's whole money model.
+                val state = HomeUiState(
                     balanceTrendPercent = trend,
                     dailyExpense = balance.dailyExpense,
                     profile = profile,
@@ -127,15 +131,31 @@ class HomeViewModel @Inject constructor(
                     recentTransactions = recent,
                     isLoading = false,
                 )
+                HomePartial(
+                    state = state,
+                    transactionBalance = balance.balance,
+                    goalReservations = goals.sumOf { it.pacedAmount(today) },
+                )
             }
 
             // authRepository.state re-emits whenever the Supabase session changes (e.g.
             // after AuthRepository.updateName()), which is what makes displayName
             // re-read instead of freezing at whatever it was when this Flow first combined.
-            combine(data, piggyBankRepository.observeBalance(uid), authRepository.state) { state, piggyBalance, _ ->
-                state.copy(
+            combine(
+                data,
+                piggyBankRepository.observeBalance(uid),
+                piggyBankRepository.observeManualDepositTotal(uid),
+                authRepository.state,
+            ) { partial, piggyBalance, manualDeposits, _ ->
+                partial.state.copy(
+                    balance = MoneyMath.totalBalance(partial.transactionBalance, manualDeposits),
                     piggyBankBalance = piggyBalance,
-                    spendableBalance = state.spendableBalance - piggyBalance,
+                    spendableBalance = MoneyMath.spendableBalance(
+                        transactionBalance = partial.transactionBalance,
+                        manualKumbaraDeposits = manualDeposits,
+                        kumbaraBalance = piggyBalance,
+                        goalReservations = partial.goalReservations,
+                    ),
                     displayName = authRepository.currentUserFirstNameOrNull()?.trim()?.takeIf { it.isNotBlank() },
                 )
             }

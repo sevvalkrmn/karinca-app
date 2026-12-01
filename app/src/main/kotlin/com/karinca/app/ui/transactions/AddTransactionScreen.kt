@@ -94,7 +94,7 @@ fun AddTransactionScreen(
         viewModel.events.collect { event ->
             when (event) {
                 AddTransactionEvent.Saved, AddTransactionEvent.Deleted -> onSaved()
-                is AddTransactionEvent.ConfirmOverspend -> pendingOverage = event.overage
+                is AddTransactionEvent.ConfirmOverspend -> pendingOverage = event.kumbaraWithdrawal
                 is AddTransactionEvent.ConfirmIncomeDestination -> pendingIncomeAmount = event.amount
             }
         }
@@ -353,7 +353,7 @@ private fun OverspendWarningDialog(overage: Double, onConfirm: () -> Unit, onDis
                 }
                 Spacer(Modifier.height(16.dp))
                 Text(
-                    "Bu ayki limitinin tamamını harcadın. Bu harcamanın ${turkishCurrencyFormat.format(overage)}'lik kısmı Kumbaranından düşülecek. Yine de devam etmek istiyor musun?",
+                    "Bu ayki limitinin tamamını harcadın. Bu harcamanın ${turkishCurrencyFormat.format(overage)}'lik kısmı Kumbarandan düşülecek. Yine de devam etmek istiyor musun?",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,

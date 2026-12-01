@@ -65,6 +65,7 @@ fun ConsentDto.toEntity() = ConsentEntity(
     id = id,
     kvkkConsentAt = parseInstant(kvkkConsentAt),
     kvkkConsentVersion = kvkkConsentVersion,
+    llmConsentAt = llmConsentAt?.let(::parseInstant),
     createdAt = parseInstant(createdAt),
     updatedAt = parseInstant(updatedAt),
 )
@@ -73,6 +74,7 @@ fun ConsentEntity.toDto() = ConsentDto(
     id = id,
     kvkkConsentAt = kvkkConsentAt.toString(),
     kvkkConsentVersion = kvkkConsentVersion,
+    llmConsentAt = llmConsentAt?.toString(),
     createdAt = createdAt.toString(),
     updatedAt = updatedAt.toString(),
 )

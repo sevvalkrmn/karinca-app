@@ -12,6 +12,11 @@ interface PiggyBankEntryDao {
     @Query("SELECT COALESCE(SUM(amount), 0) FROM piggy_bank_entries WHERE userId = :userId")
     fun observeBalance(userId: String): Flow<Double>
 
+    // Kumbara money with no transaction behind it ("Kumbaraya At" incomes and
+    // Kumbara-destination recurring incomes) — see MoneyMath for why this matters.
+    @Query("SELECT COALESCE(SUM(amount), 0) FROM piggy_bank_entries WHERE userId = :userId AND reason = 'manual_deposit'")
+    fun observeManualDepositTotal(userId: String): Flow<Double>
+
     @Query("SELECT * FROM piggy_bank_entries WHERE userId = :userId ORDER BY createdAt DESC")
     fun observeAll(userId: String): Flow<List<PiggyBankEntryEntity>>
 

@@ -12,6 +12,7 @@ import com.karinca.app.data.repository.PiggyBankRepository
 import com.karinca.app.data.repository.ProfileRepository
 import com.karinca.app.data.repository.RecurringPaymentRepository
 import com.karinca.app.data.repository.TransactionRepository
+import com.karinca.app.domain.MoneyMath
 import com.karinca.app.data.sync.SyncScheduler
 import com.karinca.app.ui.toUserMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -42,6 +43,12 @@ data class AddTransactionUiState(
     // Only ever meaningful for a brand-new expense or income — hidden for edits, and
     // reset whenever the Harcama/Gelir mode switches.
     val isRecurring: Boolean = false,
+    // The day the money actually moved — defaults to today, never in the future (a planned
+    // payment belongs in recurring payments, not here). Drives which week/month the
+    // transaction is counted in and which month's limit the overspend check uses.
+    val occurredAt: LocalDate = LocalDate.now(),
+    // Optional free text ("Ece'nin doğum günü hediyesi"). Blank is saved as null.
+    val note: String = "",
 ) {
     val canSave: Boolean
         get() = selectedCategoryId != null && (amountText.replace(',', '.').toDoubleOrNull() ?: 0.0) > 0.0
@@ -52,7 +59,9 @@ sealed interface AddTransactionEvent {
     data object Deleted : AddTransactionEvent
     // This new expense would push the month past the profile's LIMIT reference —
     // covering the overage from the Kumbara instead needs the user's confirmation first.
-    data class ConfirmOverspend(val overage: Double) : AddTransactionEvent
+    // kumbaraWithdrawal is what will really be taken out: the overage, capped at the
+    // Kumbara balance (never 0 — with nothing to withdraw the expense just saves).
+    data class ConfirmOverspend(val kumbaraWithdrawal: Double) : AddTransactionEvent
     // A brand-new income needs the user to say whether it should count toward the
     // everyday spendable budget, or go straight into the Kumbara instead.
     data class ConfirmIncomeDestination(val amount: Double) : AddTransactionEvent
@@ -99,7 +108,6 @@ class AddTransactionViewModel @Inject constructor(
     val events: SharedFlow<AddTransactionEvent> = _events.asSharedFlow()
 
     private var editingId: String? = null
-    private var editingOccurredAt: LocalDate = LocalDate.now()
     private var initialized = false
     private var pendingOverspendOverage: Double? = null
     private var pendingIncomeSave: PendingIncomeSave? = null
@@ -117,13 +125,14 @@ class AddTransactionViewModel @Inject constructor(
                 editingId = transactionId
                 viewModelScope.launch {
                     val existing = transactionRepository.get(transactionId) ?: return@launch
-                    editingOccurredAt = existing.occurredAt
                     _uiState.update {
                         it.copy(
                             type = existing.type,
                             amountText = formatForEdit(existing.amount),
                             selectedCategoryId = existing.categoryId,
                             isEditMode = true,
+                            occurredAt = existing.occurredAt,
+                            note = existing.note.orEmpty(),
                         )
                     }
                 }
@@ -139,6 +148,15 @@ class AddTransactionViewModel @Inject constructor(
     fun onSelectCategory(categoryId: String) = _uiState.update { it.copy(selectedCategoryId = categoryId) }
 
     fun onRecurringToggle(checked: Boolean) = _uiState.update { it.copy(isRecurring = checked) }
+
+    // Future dates are ignored rather than clamped, so a picker that allows them can't
+    // silently save a different day than the one tapped.
+    fun onDateChange(date: LocalDate) {
+        if (date.isAfter(LocalDate.now())) return
+        _uiState.update { it.copy(occurredAt = date) }
+    }
+
+    fun onNoteChange(text: String) = _uiState.update { it.copy(note = text) }
 
     fun onDigit(digit: Char) {
         _uiState.update { state ->
@@ -174,10 +192,10 @@ class AddTransactionViewModel @Inject constructor(
                 return@launch
             }
             if (editingId == null && state.type == CategoryKind.EXPENSE) {
-                val overage = computeOverage(uid, amount)
-                if (overage > 0.0) {
-                    pendingOverspendOverage = overage
-                    _events.emit(AddTransactionEvent.ConfirmOverspend(overage))
+                val withdrawal = computeKumbaraWithdrawal(uid, amount, state.occurredAt)
+                if (withdrawal > 0.0) {
+                    pendingOverspendOverage = withdrawal
+                    _events.emit(AddTransactionEvent.ConfirmOverspend(withdrawal))
                     return@launch
                 }
             }
@@ -224,7 +242,7 @@ class AddTransactionViewModel @Inject constructor(
                     categoryId = pending.categoryId,
                     type = CategoryKind.INCOME,
                     destination = RecurringDestination.KUMBARA,
-                    dayOfMonth = LocalDate.now().dayOfMonth,
+                    dayOfMonth = uiState.value.occurredAt.dayOfMonth,
                 )
                 syncScheduler.requestImmediateSync()
                 _events.emit(AddTransactionEvent.Saved)
@@ -242,17 +260,19 @@ class AddTransactionViewModel @Inject constructor(
         pendingIncomeSave = null
     }
 
-    // How much of THIS new expense would land outside the month's LIMIT reference —
-    // 0 if the profile isn't LIMIT-based, or if the month (including this amount)
-    // still fits under it.
-    private suspend fun computeOverage(userId: String, amount: Double): Double {
+    // How much the Kumbara would actually cover of THIS new expense's part past the LIMIT
+    // reference of the month it happened in (not necessarily this month — it may be
+    // backdated). 0 if the profile isn't LIMIT-based, that month still fits under it, or
+    // the Kumbara is empty — in all of which there's nothing to withdraw and so nothing
+    // to ask the user about.
+    private suspend fun computeKumbaraWithdrawal(userId: String, amount: Double, occurredAt: LocalDate): Double {
         val profile = profileRepository.get(userId) ?: return 0.0
         if (profile.referenceType != ReferenceType.LIMIT) return 0.0
-        val month = DateRanges.current(ComparisonPeriod.MONTH)
+        val month = DateRanges.current(ComparisonPeriod.MONTH, today = occurredAt)
         val before = transactionRepository.observeTotal(userId, CategoryKind.EXPENSE, month.from, month.to).first()
-        val after = before + amount
-        if (after <= profile.referenceAmount) return 0.0
-        return after - maxOf(before, profile.referenceAmount)
+        val overage = MoneyMath.limitOverage(before, amount, profile.referenceAmount)
+        if (overage <= 0.0) return 0.0
+        return MoneyMath.kumbaraWithdrawal(overage, piggyBankRepository.observeBalance(userId).first())
     }
 
     private suspend fun performSave(
@@ -266,7 +286,8 @@ class AddTransactionViewModel @Inject constructor(
         try {
             val id = editingId
             val transactionId: String
-            val occurredAt = id?.let { editingOccurredAt } ?: LocalDate.now()
+            val occurredAt = uiState.value.occurredAt
+            val note = uiState.value.note.trim().ifBlank { null }
             if (id != null) {
                 transactionRepository.update(
                     id = id,
@@ -275,7 +296,7 @@ class AddTransactionViewModel @Inject constructor(
                     type = type,
                     amount = amount,
                     occurredAt = occurredAt,
-                    note = null,
+                    note = note,
                 )
                 transactionId = id
             } else {
@@ -285,7 +306,7 @@ class AddTransactionViewModel @Inject constructor(
                     type = type,
                     amount = amount,
                     occurredAt = occurredAt,
-                    note = null,
+                    note = note,
                 )
             }
             if (overageToWithdraw > 0.0) {

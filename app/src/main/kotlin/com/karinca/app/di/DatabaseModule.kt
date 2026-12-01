@@ -2,6 +2,7 @@ package com.karinca.app.di
 
 import android.content.Context
 import androidx.room.Room
+import com.karinca.app.data.local.ALL_MIGRATIONS
 import com.karinca.app.data.local.KarincaDatabase
 import com.karinca.app.data.local.dao.CategoryDao
 import com.karinca.app.data.local.dao.ConsentDao
@@ -26,11 +27,12 @@ object DatabaseModule {
 
     @Provides
     @Singleton
-    // Local Room is a re-derivable sync cache (source of truth is Supabase once synced),
-    // and the app has no shipped users yet — destructive fallback on schema bumps avoids
-    // hand-writing migrations during active development.
+    // Schema bumps go through real migrations (data/local/Migrations.kt) — the app is
+    // live, and a destructive wipe would also drop not-yet-synced outbox changes. The
+    // destructive fallback stays only as a last resort for a path with no migration.
     fun provideDatabase(@ApplicationContext context: Context): KarincaDatabase =
         Room.databaseBuilder(context, KarincaDatabase::class.java, "karinca.db")
+            .addMigrations(*ALL_MIGRATIONS)
             .fallbackToDestructiveMigration()
             .build()
 

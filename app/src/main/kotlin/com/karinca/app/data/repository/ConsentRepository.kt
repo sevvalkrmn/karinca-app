@@ -45,13 +45,15 @@ class ConsentRepository @Inject constructor(
         consentDao.get(userId)?.kvkkConsentVersion == requiredVersion
     }
 
-    suspend fun recordConsent(userId: String, consentVersion: String) {
+    // llmConsent is the optional AI-processing consent — false records it as declined.
+    suspend fun recordConsent(userId: String, consentVersion: String, llmConsent: Boolean) {
         val now = Instant.now()
         val existing = consentDao.get(userId)
         val entity = ConsentEntity(
             id = userId,
             kvkkConsentAt = now,
             kvkkConsentVersion = consentVersion,
+            llmConsentAt = if (llmConsent) now else null,
             createdAt = existing?.createdAt ?: now,
             updatedAt = now,
         )
