@@ -17,9 +17,11 @@ import com.karinca.app.domain.MoneyMath
 import com.karinca.app.ui.transactions.ComparisonPeriod
 import com.karinca.app.ui.transactions.DateRanges
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import java.time.LocalDate
@@ -30,7 +32,6 @@ data class TransactionWithCategory(val transaction: TransactionEntity, val categ
 private data class BalanceInfo(
     val balance: Double,
     val monthNet: Double,
-    val monthExpense: Double,
     val dailyExpense: Double,
 )
 
@@ -62,6 +63,7 @@ data class HomeUiState(
     val isLoading: Boolean = true,
 )
 
+@OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     private val authRepository: AuthRepository,
@@ -91,7 +93,6 @@ class HomeViewModel @Inject constructor(
                 BalanceInfo(
                     balance = allIncome - allExpense,
                     monthNet = monthIncome - monthExpense,
-                    monthExpense = monthExpense,
                     dailyExpense = dailyExpense,
                 )
             }
@@ -124,9 +125,8 @@ class HomeViewModel @Inject constructor(
                     balanceTrendPercent = trend,
                     dailyExpense = balance.dailyExpense,
                     profile = profile,
-                    budgetPercent = if (profile != null && profile.referenceAmount > 0) {
-                        balance.monthExpense / profile.referenceAmount * 100.0
-                    } else null,
+                    // budgetPercent is filled in by the outer combine: it counts the budget
+                    // period (payday to payday), which depends on the profile's payday.
                     topGoals = topGoals,
                     recentTransactions = recent,
                     isLoading = false,
@@ -141,13 +141,24 @@ class HomeViewModel @Inject constructor(
             // authRepository.state re-emits whenever the Supabase session changes (e.g.
             // after AuthRepository.updateName()), which is what makes displayName
             // re-read instead of freezing at whatever it was when this Flow first combined.
+            // This budget period's spending, re-queried whenever the payday changes.
+            val budgetPeriodExpense = profileRepository.observe(uid).flatMapLatest { profile ->
+                val period = DateRanges.budgetPeriod(today, profile?.incomeDayOfMonth ?: 1)
+                transactionRepository.observeTotal(uid, CategoryKind.EXPENSE, period.from, period.to)
+            }
+
             combine(
                 data,
                 piggyBankRepository.observeBalance(uid),
                 piggyBankRepository.observeManualDepositTotal(uid),
+                budgetPeriodExpense,
                 authRepository.state,
-            ) { partial, piggyBalance, manualDeposits, _ ->
+            ) { partial, piggyBalance, manualDeposits, periodExpense, _ ->
+                val profile = partial.state.profile
                 partial.state.copy(
+                    budgetPercent = if (profile != null && profile.referenceAmount > 0) {
+                        periodExpense / profile.referenceAmount * 100.0
+                    } else null,
                     balance = MoneyMath.totalBalance(partial.transactionBalance, manualDeposits),
                     piggyBankBalance = piggyBalance,
                     spendableBalance = MoneyMath.spendableBalance(

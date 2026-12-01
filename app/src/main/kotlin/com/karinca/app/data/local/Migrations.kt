@@ -16,4 +16,11 @@ val MIGRATION_11_12 = object : Migration(11, 12) {
     }
 }
 
-val ALL_MIGRATIONS = arrayOf(MIGRATION_11_12)
+// Payday (profiles.incomeDayOfMonth). Default 1 = the old calendar-month behavior.
+val MIGRATION_12_13 = object : Migration(12, 13) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE profiles ADD COLUMN incomeDayOfMonth INTEGER NOT NULL DEFAULT 1")
+    }
+}
+
+val ALL_MIGRATIONS = arrayOf(MIGRATION_11_12, MIGRATION_12_13)

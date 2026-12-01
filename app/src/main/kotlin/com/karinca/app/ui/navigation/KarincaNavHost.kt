@@ -23,7 +23,6 @@ import com.karinca.app.ui.auth.ResetPasswordScreen
 import com.karinca.app.ui.auth.SignInScreen
 import com.karinca.app.ui.auth.SignUpScreen
 import com.karinca.app.ui.auth.WelcomeScreen
-import com.karinca.app.ui.categories.CategoriesScreen
 import com.karinca.app.ui.consent.KvkkConsentScreen
 import com.karinca.app.ui.goals.GoalsScreen
 import com.karinca.app.ui.home.AllTransactionsScreen
@@ -148,17 +147,6 @@ private fun KarincaNavGraph(navController: NavHostController, startRoute: Karinc
                 },
             )
         }
-        composable<KarincaRoute.Categories> {
-            CategoriesScreen(
-                onBack = { navController.popBackStack() },
-                onOpenCategoryDetail = { categoryId -> navController.navigate(KarincaRoute.CategoryDetail(categoryId)) },
-                onNavigateHome = { navController.navigateToTab(KarincaRoute.Home) },
-                onNavigateGoals = { navController.navigateToTab(KarincaRoute.Goals) },
-                onNavigateReports = { navController.navigateToTab(KarincaRoute.Analysis) },
-                onNavigateProfile = { navController.navigateToTab(KarincaRoute.Profile) },
-                onAddTransaction = { navController.navigate(KarincaRoute.AddTransaction()) },
-            )
-        }
         composable<KarincaRoute.Profile> {
             ProfileScreen(
                 onSignedOut = { navController.navigateToPostAuth(KarincaRoute.Welcome) },
@@ -235,9 +223,9 @@ private fun NavHostController.navigateToPostAuth(route: KarincaRoute) {
     }
 }
 
-// For hopping between the app's main browsing screens (Home, Categories, Profile, Goals,
-// Analysis) — reuses each screen's existing back stack entry and saved state instead of
-// pushing a fresh instance (and a fresh ViewModel that reloads everything from scratch)
+// For hopping between the app's main browsing screens (Home, Profile, Goals, Analysis) —
+// reuses each screen's existing back stack entry and saved state instead of pushing a
+// fresh instance (and a fresh ViewModel that reloads everything from scratch)
 // every time you bounce between them, the standard Navigation Compose bottom-tab pattern.
 private fun NavHostController.navigateToTab(route: KarincaRoute) {
     if (route == KarincaRoute.Home) {

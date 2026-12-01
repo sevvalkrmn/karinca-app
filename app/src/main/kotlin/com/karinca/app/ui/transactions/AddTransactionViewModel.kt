@@ -261,15 +261,15 @@ class AddTransactionViewModel @Inject constructor(
     }
 
     // How much the Kumbara would actually cover of THIS new expense's part past the LIMIT
-    // reference of the month it happened in (not necessarily this month — it may be
-    // backdated). 0 if the profile isn't LIMIT-based, that month still fits under it, or
-    // the Kumbara is empty — in all of which there's nothing to withdraw and so nothing
-    // to ask the user about.
+    // reference of the budget period it happened in (payday to payday — and not
+    // necessarily the current one, it may be backdated). 0 if the profile isn't
+    // LIMIT-based, that period still fits under it, or the Kumbara is empty — in all of
+    // which there's nothing to withdraw and so nothing to ask the user about.
     private suspend fun computeKumbaraWithdrawal(userId: String, amount: Double, occurredAt: LocalDate): Double {
         val profile = profileRepository.get(userId) ?: return 0.0
         if (profile.referenceType != ReferenceType.LIMIT) return 0.0
-        val month = DateRanges.current(ComparisonPeriod.MONTH, today = occurredAt)
-        val before = transactionRepository.observeTotal(userId, CategoryKind.EXPENSE, month.from, month.to).first()
+        val period = DateRanges.budgetPeriod(occurredAt, profile.incomeDayOfMonth)
+        val before = transactionRepository.observeTotal(userId, CategoryKind.EXPENSE, period.from, period.to).first()
         val overage = MoneyMath.limitOverage(before, amount, profile.referenceAmount)
         if (overage <= 0.0) return 0.0
         return MoneyMath.kumbaraWithdrawal(overage, piggyBankRepository.observeBalance(userId).first())
