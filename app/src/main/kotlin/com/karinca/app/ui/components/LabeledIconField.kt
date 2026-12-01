@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -63,7 +64,9 @@ fun LabeledIconField(
                 unfocusedBorderColor = MaterialTheme.colorScheme.outlineVariant,
                 focusedBorderColor = MaterialTheme.colorScheme.primary,
             ),
-            modifier = Modifier.fillMaxWidth().height(52.dp),
+            // A minimum, not a fixed height: same 52dp at the default font size, but the
+            // field grows instead of clipping its text when the user enlarges fonts.
+            modifier = Modifier.fillMaxWidth().heightIn(min = 52.dp),
         )
     }
 }

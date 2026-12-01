@@ -5,12 +5,15 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -124,13 +127,15 @@ fun HomeScreen(
                 )
             }
             item {
-                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth()) {
-                    DailySummaryCard(uiState.dailyExpense, modifier = Modifier.weight(1f))
+                // IntrinsicSize.Min + fillMaxHeight keeps the two cards the same height when
+                // large fonts make one of them grow past StatCardHeight.
+                Row(horizontalArrangement = Arrangement.spacedBy(16.dp), modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+                    DailySummaryCard(uiState.dailyExpense, modifier = Modifier.weight(1f).fillMaxHeight())
                     StatusCard(
                         hasProfile = uiState.profile != null,
                         budgetPercent = uiState.budgetPercent,
                         onClick = onOpenProfileSetup,
-                        modifier = Modifier.weight(1f),
+                        modifier = Modifier.weight(1f).fillMaxHeight(),
                     )
                 }
             }
@@ -230,7 +235,7 @@ private fun DailySummaryCard(dailyExpense: Double, modifier: Modifier = Modifier
         shape = RoundedCornerShape(32.dp),
         color = MaterialTheme.colorScheme.surfaceContainerLowest,
         shadowElevation = 2.dp,
-        modifier = modifier.height(StatCardHeight),
+        modifier = modifier.heightIn(min = StatCardHeight),
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             Box(
@@ -264,7 +269,7 @@ private fun StatusCard(
         shadowElevation = 2.dp,
         // Only the "complete your profile" CTA state actually has somewhere useful to
         // send you — once a budget percentage is showing, the card is a plain readout.
-        modifier = (if (!hasProfile) modifier.clickable(onClick = onClick) else modifier).height(StatCardHeight),
+        modifier = (if (!hasProfile) modifier.clickable(onClick = onClick) else modifier).heightIn(min = StatCardHeight),
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
             Box(
