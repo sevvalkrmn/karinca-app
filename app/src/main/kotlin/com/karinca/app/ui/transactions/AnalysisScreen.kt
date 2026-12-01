@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -37,6 +39,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -129,13 +134,13 @@ private fun PeriodToggle(selected: ComparisonPeriod, onSelect: (ComparisonPeriod
         color = MaterialTheme.colorScheme.surfaceContainerLow,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(modifier = Modifier.padding(4.dp)) {
+        Row(modifier = Modifier.padding(4.dp).selectableGroup()) {
             listOf(ComparisonPeriod.WEEK to "Haftalık", ComparisonPeriod.MONTH to "Aylık").forEach { (period, label) ->
                 val active = period == selected
                 Surface(
                     shape = RoundedCornerShape(percent = 50),
                     color = if (active) MaterialTheme.colorScheme.primary else androidx.compose.ui.graphics.Color.Transparent,
-                    modifier = Modifier.weight(1f).clickable { onSelect(period) },
+                    modifier = Modifier.weight(1f).selectable(selected = active, onClick = { onSelect(period) }, role = Role.Tab),
                 ) {
                     Text(
                         label,
@@ -205,7 +210,12 @@ private fun DonutChartCard(entries: List<CategoryTotalWithInfo>) {
             modifier = Modifier.padding(20.dp).fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Box(modifier = Modifier.size(140.dp), contentAlignment = Alignment.Center) {
+            Box(
+                modifier = Modifier.size(140.dp).semantics {
+                    contentDescription = entries.joinToString(", ") { "${it.category.name} %${it.percent.roundToInt()}" }
+                },
+                contentAlignment = Alignment.Center,
+            ) {
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     val strokeWidth = size.minDimension * 0.22f
                     val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)

@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -52,6 +54,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -263,9 +266,9 @@ fun AddTransactionScreen(
                     val isIncome = uiState.type == CategoryKind.INCOME
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.fillMaxWidth().clickable { viewModel.onRecurringToggle(!uiState.isRecurring) },
+                        modifier = Modifier.fillMaxWidth().toggleable(value = uiState.isRecurring, role = Role.Checkbox, onValueChange = viewModel::onRecurringToggle),
                     ) {
-                        Checkbox(checked = uiState.isRecurring, onCheckedChange = viewModel::onRecurringToggle)
+                        Checkbox(checked = uiState.isRecurring, onCheckedChange = null)
                         Text(
                             if (isIncome) "Bu her ay tekrar eden bir gelir" else "Bu her ay tekrar eden bir ödeme",
                             style = MaterialTheme.typography.labelMedium,
@@ -409,7 +412,7 @@ private fun ModeSwitchButton(
     Surface(
         shape = PillShape,
         color = if (selected) selectedColor else Color.Transparent,
-        modifier = modifier.clickable(onClick = onClick),
+        modifier = modifier.selectable(selected = selected, onClick = onClick, role = Role.Tab),
     ) {
         Text(
             text,
@@ -426,7 +429,7 @@ private fun CategoryChip(category: CategoryEntity, selected: Boolean, onClick: (
     val tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier.selectable(selected = selected, onClick = onClick, role = Role.RadioButton),
     ) {
         Box(
             modifier = Modifier
