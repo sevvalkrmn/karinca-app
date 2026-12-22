@@ -14,6 +14,7 @@ import com.karinca.app.data.repository.ProfileRepository
 import com.karinca.app.data.repository.RecurringPaymentRepository
 import com.karinca.app.data.repository.TransactionRepository
 import com.karinca.app.domain.MoneyMath
+import com.karinca.app.notification.NotificationPermissionGate
 import com.karinca.app.data.sync.SyncScheduler
 import com.karinca.app.ui.toUserMessage
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -58,6 +59,9 @@ data class AddTransactionUiState(
 sealed interface AddTransactionEvent {
     data object Saved : AddTransactionEvent
     data object Deleted : AddTransactionEvent
+    // Saved, and this is the moment to ask for the notification permission (see
+    // NotificationPermissionGate) — the screen asks, then leaves like on Saved.
+    data object SavedAskNotificationPermission : AddTransactionEvent
     // This new expense would push the month past the profile's LIMIT reference —
     // covering the overage from the Kumbara instead needs the user's confirmation first.
     // kumbaraWithdrawal is what will really be taken out: the overage, capped at the
@@ -83,6 +87,7 @@ class AddTransactionViewModel @Inject constructor(
     private val piggyBankRepository: PiggyBankRepository,
     private val recurringPaymentRepository: RecurringPaymentRepository,
     private val syncScheduler: SyncScheduler,
+    private val notificationPermissionGate: NotificationPermissionGate,
 ) : ViewModel() {
 
     private val userId = authRepository.currentUserIdOrNull()
@@ -420,7 +425,12 @@ class AddTransactionViewModel @Inject constructor(
                 )
             }
             syncScheduler.requestImmediateSync()
-            _events.emit(AddTransactionEvent.Saved)
+            if (id == null && type == CategoryKind.EXPENSE && notificationPermissionGate.shouldAsk()) {
+                notificationPermissionGate.markAsked()
+                _events.emit(AddTransactionEvent.SavedAskNotificationPermission)
+            } else {
+                _events.emit(AddTransactionEvent.Saved)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

@@ -8,6 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -92,10 +95,17 @@ fun AddTransactionScreen(
     LaunchedEffect(transactionId, presetCategoryId) {
         viewModel.initialize(transactionId, presetCategoryId)
     }
+    // The system's own permission dialog; whatever the answer, the screen then closes
+    // as after any save.
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { onSaved() }
     LaunchedEffect(Unit) {
         viewModel.events.collect { event ->
             when (event) {
                 AddTransactionEvent.Saved, AddTransactionEvent.Deleted -> onSaved()
+                AddTransactionEvent.SavedAskNotificationPermission ->
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                 is AddTransactionEvent.ConfirmOverspend -> pendingOverage = event.kumbaraWithdrawal
                 is AddTransactionEvent.ConfirmIncomeDestination -> pendingIncomeAmount = event.amount
                 is AddTransactionEvent.ConfirmSalaryDuplicate -> salaryDuplicatePayday = event.incomeDayOfMonth
