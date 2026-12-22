@@ -47,4 +47,20 @@ object MoneyMath {
     // to withdraw (and nothing to ask the user about).
     fun kumbaraWithdrawal(overage: Double, freeKumbaraBalance: Double): Double =
         minOf(overage, freeKumbaraBalance).coerceAtLeast(0.0)
+
+    // What an EDITED expense should have drawn from the Kumbara in total. The expense's
+    // old amount comes out of the period total first (oldAmountInPeriod is 0 when it was
+    // an income or sat in another period), and what it already drew is counted as back
+    // in the Kumbara — the edit returns it before taking the new amount.
+    fun editedExpenseWithdrawal(
+        periodExpenseTotal: Double,
+        oldAmountInPeriod: Double,
+        newAmount: Double,
+        limit: Double,
+        freeKumbaraBalance: Double,
+        alreadyWithdrawn: Double,
+    ): Double {
+        val overage = limitOverage(periodExpenseTotal - oldAmountInPeriod, newAmount, limit)
+        return kumbaraWithdrawal(overage, freeKumbaraBalance + alreadyWithdrawn)
+    }
 }

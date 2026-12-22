@@ -80,6 +80,29 @@ class MoneyMathTest {
     }
 
     @Test
+    fun `editing an over-limit expense down gives the Kumbara money back`() {
+        // Limit 20k, period total 21k including this 3k expense that drew 1k. Cut to 1k: fits again.
+        assertEquals(0.0, MoneyMath.editedExpenseWithdrawal(21_000.0, 3_000.0, 1_000.0, 20_000.0, 4_000.0, 1_000.0), delta)
+    }
+
+    @Test
+    fun `editing an expense does not count its old amount twice`() {
+        // Same 3k expense, unchanged: still exactly the 1k it already holds.
+        assertEquals(1_000.0, MoneyMath.editedExpenseWithdrawal(21_000.0, 3_000.0, 3_000.0, 20_000.0, 4_000.0, 1_000.0), delta)
+    }
+
+    @Test
+    fun `editing an expense up draws the new overage, counting its own withdrawal as available`() {
+        // 3k -> 6k: 4k over; free Kumbara 3k plus the 1k it already holds covers it.
+        assertEquals(4_000.0, MoneyMath.editedExpenseWithdrawal(21_000.0, 3_000.0, 6_000.0, 20_000.0, 3_000.0, 1_000.0), delta)
+    }
+
+    @Test
+    fun `an expense moved into a period counts in full`() {
+        assertEquals(500.0, MoneyMath.editedExpenseWithdrawal(19_500.0, 0.0, 1_000.0, 20_000.0, 5_000.0, 0.0), delta)
+    }
+
+    @Test
     fun `kumbaraWithdrawal never exceeds what the Kumbara holds`() {
         assertEquals(200.0, MoneyMath.kumbaraWithdrawal(overage = 1_000.0, freeKumbaraBalance = 200.0), delta)
         assertEquals(300.0, MoneyMath.kumbaraWithdrawal(overage = 300.0, freeKumbaraBalance = 5_000.0), delta)

@@ -13,6 +13,7 @@ import com.karinca.app.data.repository.PiggyBankRepository
 import com.karinca.app.data.repository.ProfileRepository
 import com.karinca.app.data.repository.TransactionRepository
 import com.karinca.app.domain.MoneyMath
+import com.karinca.app.ui.currentDateFlow
 import com.karinca.app.ui.goals.GoalCardState
 import com.karinca.app.ui.goals.toCardState
 import com.karinca.app.ui.transactions.ComparisonPeriod
@@ -25,7 +26,6 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
-import java.time.LocalDate
 import javax.inject.Inject
 
 data class TransactionWithCategory(val transaction: TransactionEntity, val category: CategoryEntity?)
@@ -78,94 +78,97 @@ class HomeViewModel @Inject constructor(
         if (uid == null) {
             flowOf(HomeUiState(isLoading = false))
         } else {
-            val today = LocalDate.now()
-            val thisMonth = DateRanges.current(ComparisonPeriod.MONTH)
-            val lastMonth = DateRanges.previous(ComparisonPeriod.MONTH)
+            // Everything is rebuilt when the day changes: "bugün harcanan", the month
+            // ranges and the budget period all hang off today's date.
+            currentDateFlow().flatMapLatest { today ->
+                val thisMonth = DateRanges.current(ComparisonPeriod.MONTH, today)
+                val lastMonth = DateRanges.previous(ComparisonPeriod.MONTH, today)
 
-            val balanceInfo = combine(
-                transactionRepository.observeAllTimeTotal(uid, CategoryKind.INCOME),
-                transactionRepository.observeAllTimeTotal(uid, CategoryKind.EXPENSE),
-                transactionRepository.observeTotal(uid, CategoryKind.INCOME, thisMonth.from, thisMonth.to),
-                transactionRepository.observeTotal(uid, CategoryKind.EXPENSE, thisMonth.from, thisMonth.to),
-                transactionRepository.observeTotal(uid, CategoryKind.EXPENSE, today, today),
-            ) { allIncome, allExpense, monthIncome, monthExpense, dailyExpense ->
-                BalanceInfo(
-                    balance = allIncome - allExpense,
-                    monthNet = monthIncome - monthExpense,
-                    dailyExpense = dailyExpense,
-                )
-            }
+                val balanceInfo = combine(
+                    transactionRepository.observeAllTimeTotal(uid, CategoryKind.INCOME),
+                    transactionRepository.observeAllTimeTotal(uid, CategoryKind.EXPENSE),
+                    transactionRepository.observeTotal(uid, CategoryKind.INCOME, thisMonth.from, thisMonth.to),
+                    transactionRepository.observeTotal(uid, CategoryKind.EXPENSE, thisMonth.from, thisMonth.to),
+                    transactionRepository.observeTotal(uid, CategoryKind.EXPENSE, today, today),
+                ) { allIncome, allExpense, monthIncome, monthExpense, dailyExpense ->
+                    BalanceInfo(
+                        balance = allIncome - allExpense,
+                        monthNet = monthIncome - monthExpense,
+                        dailyExpense = dailyExpense,
+                    )
+                }
 
-            val previousMonthNet = combine(
-                transactionRepository.observeTotal(uid, CategoryKind.INCOME, lastMonth.from, lastMonth.to),
-                transactionRepository.observeTotal(uid, CategoryKind.EXPENSE, lastMonth.from, lastMonth.to),
-            ) { income, expense -> income - expense }
+                val previousMonthNet = combine(
+                    transactionRepository.observeTotal(uid, CategoryKind.INCOME, lastMonth.from, lastMonth.to),
+                    transactionRepository.observeTotal(uid, CategoryKind.EXPENSE, lastMonth.from, lastMonth.to),
+                ) { income, expense -> income - expense }
 
-            val recentWithCategory = combine(
-                transactionRepository.observeRecentAll(uid, limit = 5),
-                categoryRepository.observeSelectable(uid),
-            ) { transactions, categories ->
-                val byId = categories.associateBy { it.id }
-                transactions.map { TransactionWithCategory(it, byId[it.categoryId]) }
-            }
+                val recentWithCategory = combine(
+                    transactionRepository.observeRecentAll(uid, limit = 5),
+                    categoryRepository.observeSelectable(uid),
+                ) { transactions, categories ->
+                    val byId = categories.associateBy { it.id }
+                    transactions.map { TransactionWithCategory(it, byId[it.categoryId]) }
+                }
 
-            val data = combine(
-                balanceInfo,
-                previousMonthNet,
-                profileRepository.observe(uid),
-                goalRepository.observeActiveWithSaved(uid),
-                recentWithCategory,
-            ) { balance, prevNet, profile, goals, recent ->
-                val trend = if (prevNet > 0) (balance.monthNet - prevNet) / prevNet * 100.0 else null
-                val topGoals = goals.sortedBy { it.goal.targetDate }.take(2).map { it.toCardState(today) }
-                // balance/spendableBalance are filled in by the outer combine below, once
-                // the Kumbara flows join in — they need MoneyMath's whole money model.
-                val state = HomeUiState(
-                    balanceTrendPercent = trend,
-                    dailyExpense = balance.dailyExpense,
-                    profile = profile,
-                    // budgetPercent is filled in by the outer combine: it counts the budget
-                    // period (payday to payday), which depends on the profile's payday.
-                    topGoals = topGoals,
-                    recentTransactions = recent,
-                    isLoading = false,
-                )
-                HomePartial(
-                    state = state,
-                    transactionBalance = balance.balance,
-                )
-            }
+                val data = combine(
+                    balanceInfo,
+                    previousMonthNet,
+                    profileRepository.observe(uid),
+                    goalRepository.observeActiveWithSaved(uid),
+                    recentWithCategory,
+                ) { balance, prevNet, profile, goals, recent ->
+                    val trend = if (prevNet > 0) (balance.monthNet - prevNet) / prevNet * 100.0 else null
+                    val topGoals = goals.sortedBy { it.goal.targetDate }.take(2).map { it.toCardState(today) }
+                    // balance/spendableBalance are filled in by the outer combine below, once
+                    // the Kumbara flows join in — they need MoneyMath's whole money model.
+                    val state = HomeUiState(
+                        balanceTrendPercent = trend,
+                        dailyExpense = balance.dailyExpense,
+                        profile = profile,
+                        // budgetPercent is filled in by the outer combine: it counts the budget
+                        // period (payday to payday), which depends on the profile's payday.
+                        topGoals = topGoals,
+                        recentTransactions = recent,
+                        isLoading = false,
+                    )
+                    HomePartial(
+                        state = state,
+                        transactionBalance = balance.balance,
+                    )
+                }
 
-            // authRepository.state re-emits whenever the Supabase session changes (e.g.
-            // after AuthRepository.updateName()), which is what makes displayName
-            // re-read instead of freezing at whatever it was when this Flow first combined.
-            // This budget period's spending, re-queried whenever the payday changes.
-            val budgetPeriodExpense = profileRepository.observe(uid).flatMapLatest { profile ->
-                val period = DateRanges.budgetPeriod(today, profile?.incomeDayOfMonth ?: 1)
-                transactionRepository.observeTotal(uid, CategoryKind.EXPENSE, period.from, period.to)
-            }
+                // authRepository.state re-emits whenever the Supabase session changes (e.g.
+                // after AuthRepository.updateName()), which is what makes displayName
+                // re-read instead of freezing at whatever it was when this Flow first combined.
+                // This budget period's spending, re-queried whenever the payday changes.
+                val budgetPeriodExpense = profileRepository.observe(uid).flatMapLatest { profile ->
+                    val period = DateRanges.budgetPeriod(today, profile?.incomeDayOfMonth ?: 1)
+                    transactionRepository.observeTotal(uid, CategoryKind.EXPENSE, period.from, period.to)
+                }
 
-            combine(
-                data,
-                piggyBankRepository.observeBalance(uid),
-                piggyBankRepository.observeManualDepositTotal(uid),
-                budgetPeriodExpense,
-                authRepository.state,
-            ) { partial, piggyBalance, manualDeposits, periodExpense, _ ->
-                val profile = partial.state.profile
-                partial.state.copy(
-                    budgetPercent = if (profile != null && profile.referenceAmount > 0) {
-                        periodExpense / profile.referenceAmount * 100.0
-                    } else null,
-                    balance = MoneyMath.totalBalance(partial.transactionBalance, manualDeposits),
-                    piggyBankBalance = piggyBalance,
-                    spendableBalance = MoneyMath.spendableBalance(
-                        transactionBalance = partial.transactionBalance,
-                        manualKumbaraDeposits = manualDeposits,
-                        kumbaraBalance = piggyBalance,
-                    ),
-                    displayName = authRepository.currentUserFirstNameOrNull()?.trim()?.takeIf { it.isNotBlank() },
-                )
+                combine(
+                    data,
+                    piggyBankRepository.observeBalance(uid),
+                    piggyBankRepository.observeManualDepositTotal(uid),
+                    budgetPeriodExpense,
+                    authRepository.state,
+                ) { partial, piggyBalance, manualDeposits, periodExpense, _ ->
+                    val profile = partial.state.profile
+                    partial.state.copy(
+                        budgetPercent = if (profile != null && profile.referenceAmount > 0) {
+                            periodExpense / profile.referenceAmount * 100.0
+                        } else null,
+                        balance = MoneyMath.totalBalance(partial.transactionBalance, manualDeposits),
+                        piggyBankBalance = piggyBalance,
+                        spendableBalance = MoneyMath.spendableBalance(
+                            transactionBalance = partial.transactionBalance,
+                            manualKumbaraDeposits = manualDeposits,
+                            kumbaraBalance = piggyBalance,
+                        ),
+                        displayName = authRepository.currentUserFirstNameOrNull()?.trim()?.takeIf { it.isNotBlank() },
+                    )
+                }
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), HomeUiState())

@@ -199,6 +199,24 @@ class AddTransactionViewModel @Inject constructor(
                     return@launch
                 }
             }
+            val editId = editingId
+            if (editId != null) {
+                // An edit can move the expense under or over the limit (amount, date or
+                // type changed): what it drew from the Kumbara is settled again.
+                val target = if (state.type == CategoryKind.EXPENSE) {
+                    computeEditedKumbaraWithdrawal(uid, editId, amount, state.occurredAt)
+                } else 0.0
+                val alreadyWithdrawn = piggyBankRepository.overspendWithdrawnFor(editId)
+                // Asked only when the edit takes MORE than it already holds; giving
+                // money back, or keeping the same, needs no confirmation.
+                if (target > alreadyWithdrawn + EPSILON) {
+                    pendingOverspendOverage = target
+                    _events.emit(AddTransactionEvent.ConfirmOverspend(target - alreadyWithdrawn))
+                    return@launch
+                }
+                performSave(uid, categoryId, amount, state.type, overageToWithdraw = target)
+                return@launch
+            }
             performSave(uid, categoryId, amount, state.type)
         }
     }
@@ -276,6 +294,33 @@ class AddTransactionViewModel @Inject constructor(
         return MoneyMath.kumbaraWithdrawal(overage, piggyBankRepository.freeBalance(userId))
     }
 
+    // computeKumbaraWithdrawal for an existing expense: its own old amount isn't counted
+    // twice, and what it already drew counts as available again.
+    private suspend fun computeEditedKumbaraWithdrawal(
+        userId: String,
+        transactionId: String,
+        amount: Double,
+        occurredAt: LocalDate,
+    ): Double {
+        val profile = profileRepository.get(userId) ?: return 0.0
+        if (profile.referenceType != ReferenceType.LIMIT) return 0.0
+        val period = DateRanges.budgetPeriod(occurredAt, profile.incomeDayOfMonth)
+        val periodTotal = transactionRepository.observeTotal(userId, CategoryKind.EXPENSE, period.from, period.to).first()
+        val old = transactionRepository.get(transactionId)
+        val oldAmountInPeriod = if (
+            old != null && old.deletedAt == null && old.type == CategoryKind.EXPENSE &&
+            !old.occurredAt.isBefore(period.from) && !old.occurredAt.isAfter(period.to)
+        ) old.amount else 0.0
+        return MoneyMath.editedExpenseWithdrawal(
+            periodExpenseTotal = periodTotal,
+            oldAmountInPeriod = oldAmountInPeriod,
+            newAmount = amount,
+            limit = profile.referenceAmount,
+            freeKumbaraBalance = piggyBankRepository.freeBalance(userId),
+            alreadyWithdrawn = piggyBankRepository.overspendWithdrawnFor(transactionId),
+        )
+    }
+
     private suspend fun performSave(
         userId: String,
         categoryId: String,
@@ -309,6 +354,11 @@ class AddTransactionViewModel @Inject constructor(
                     occurredAt = occurredAt,
                     note = note,
                 )
+            }
+            if (id != null) {
+                // Give back what the old version drew, then take what the new one needs
+                // (overageToWithdraw is the edit's full target, not a difference).
+                piggyBankRepository.reverseOverspendWithdrawalIfAny(userId, id)
             }
             if (overageToWithdraw > 0.0) {
                 piggyBankRepository.recordOverspendWithdrawal(userId, overageToWithdraw, transactionId)
@@ -378,6 +428,11 @@ class AddTransactionViewModel @Inject constructor(
                 _uiState.update { it.copy(isSaving = false) }
             }
         }
+    }
+
+    private companion object {
+        // Below a kuruş: float noise, not money.
+        const val EPSILON = 0.005
     }
 
     private fun formatForEdit(amount: Double): String {

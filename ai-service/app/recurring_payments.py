@@ -15,11 +15,13 @@ One call handles one page of rows (keyset by id); the caller follows next_cursor
 
 import uuid
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 
 from app.date_utils import add_month, clamp_day, today_istanbul
 from app.supabase_client import SupabaseGateway
 
 DEFAULT_PAGE_SIZE = 200
+ISTANBUL = ZoneInfo("Europe/Istanbul")
 
 
 def process_recurring_payments(
@@ -42,7 +44,10 @@ def process_recurring_payments(
             else:
                 # The user logged the creation month's occurrence themselves, together
                 # with ticking "tekrar eden" — auto-creation starts the month after.
-                created_on = datetime.fromisoformat(payment["created_at"]).date()
+                # In Istanbul time, like `today`: created_at is UTC, so a row added
+                # just after midnight on the 1st would otherwise read as last month's
+                # and get this month's occurrence created a second time.
+                created_on = datetime.fromisoformat(payment["created_at"]).astimezone(ISTANBUL).date()
                 month = add_month(created_on)
 
             # The `or "expense"` fallback keeps this working against a database where the
