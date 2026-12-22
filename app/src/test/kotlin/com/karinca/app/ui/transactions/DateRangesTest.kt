@@ -14,6 +14,27 @@ class DateRangesTest {
     }
 
     @Test
+    fun `month is the budget period for a payday other than the 1st`() {
+        val today = LocalDate.of(2026, 12, 22)
+        assertEquals(
+            DateRange(LocalDate.of(2026, 12, 15), LocalDate.of(2027, 1, 14)),
+            DateRanges.current(ComparisonPeriod.MONTH, today, incomeDayOfMonth = 15),
+        )
+        assertEquals(
+            DateRange(LocalDate.of(2026, 11, 15), LocalDate.of(2026, 12, 14)),
+            DateRanges.previous(ComparisonPeriod.MONTH, today, incomeDayOfMonth = 15),
+        )
+    }
+
+    @Test
+    fun `previous month with payday 1 is the previous calendar month`() {
+        assertEquals(
+            DateRange(LocalDate.of(2026, 2, 1), LocalDate.of(2026, 2, 28)),
+            DateRanges.previous(ComparisonPeriod.MONTH, LocalDate.of(2026, 3, 10)),
+        )
+    }
+
+    @Test
     fun `week range runs Monday to Sunday`() {
         // 2026-12-01 is a Tuesday.
         val range = DateRanges.current(ComparisonPeriod.WEEK, today = LocalDate.of(2026, 12, 1))

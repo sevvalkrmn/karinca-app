@@ -6,6 +6,7 @@ import com.karinca.app.data.local.entity.CategoryEntity
 import com.karinca.app.data.local.entity.TransactionEntity
 import com.karinca.app.data.repository.AuthRepository
 import com.karinca.app.data.repository.CategoryRepository
+import com.karinca.app.data.repository.ProfileRepository
 import com.karinca.app.data.repository.TransactionRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,7 @@ class CategoryDetailViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val categoryRepository: CategoryRepository,
     private val transactionRepository: TransactionRepository,
+    private val profileRepository: ProfileRepository,
 ) : ViewModel() {
 
     private val userId = authRepository.currentUserIdOrNull()
@@ -52,8 +54,11 @@ class CategoryDetailViewModel @Inject constructor(
                         emit(CategoryDetailUiState())
                         return@flow
                     }
-                    val current = DateRanges.current(ComparisonPeriod.MONTH)
-                    val previous = DateRanges.previous(ComparisonPeriod.MONTH)
+                    // The budget period, like Analysis' "Ay" — not the calendar month.
+                    val payday = profileRepository.get(uid)?.incomeDayOfMonth ?: 1
+                    val today = LocalDate.now()
+                    val current = DateRanges.current(ComparisonPeriod.MONTH, today, payday)
+                    val previous = DateRanges.previous(ComparisonPeriod.MONTH, today, payday)
                     emitAll(
                         combine(
                             transactionRepository.observeCategoryTotals(uid, category.kind, current.from, current.to),
@@ -63,7 +68,9 @@ class CategoryDetailViewModel @Inject constructor(
                             val total = currentTotals.find { it.categoryId == categoryId }?.total ?: 0.0
                             val previousTotal = previousTotals.find { it.categoryId == categoryId }?.total ?: 0.0
                             val trend = if (previousTotal > 0) (total - previousTotal) / previousTotal * 100.0 else null
-                            val daysElapsed = LocalDate.now().dayOfMonth.coerceAtLeast(1)
+                            // Days of the period so far, today included.
+                            val daysElapsed = (java.time.temporal.ChronoUnit.DAYS.between(current.from, today) + 1)
+                                .toInt().coerceAtLeast(1)
                             CategoryDetailUiState(
                                 category = category,
                                 monthTotal = total,

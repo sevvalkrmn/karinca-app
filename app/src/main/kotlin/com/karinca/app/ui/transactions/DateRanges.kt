@@ -12,14 +12,25 @@ enum class ComparisonPeriod { WEEK, MONTH }
 // ISO week (Monday..Sunday) — matches the app's TR locale convention.
 object DateRanges {
 
-    fun current(period: ComparisonPeriod, today: LocalDate = LocalDate.now()): DateRange = when (period) {
+    // MONTH is the budget period (payday to payday), the same span the limit, the
+    // Kumbara sweep and the coach report count — so every screen shows the same month.
+    // With the default payday of 1 that is exactly the calendar month.
+    fun current(
+        period: ComparisonPeriod,
+        today: LocalDate = LocalDate.now(),
+        incomeDayOfMonth: Int = 1,
+    ): DateRange = when (period) {
         ComparisonPeriod.WEEK -> thisWeek(today)
-        ComparisonPeriod.MONTH -> thisMonth(today)
+        ComparisonPeriod.MONTH -> budgetPeriod(today, incomeDayOfMonth)
     }
 
-    fun previous(period: ComparisonPeriod, today: LocalDate = LocalDate.now()): DateRange = when (period) {
+    fun previous(
+        period: ComparisonPeriod,
+        today: LocalDate = LocalDate.now(),
+        incomeDayOfMonth: Int = 1,
+    ): DateRange = when (period) {
         ComparisonPeriod.WEEK -> lastWeek(today)
-        ComparisonPeriod.MONTH -> lastMonth(today)
+        ComparisonPeriod.MONTH -> budgetPeriod(budgetPeriod(today, incomeDayOfMonth).from.minusDays(1), incomeDayOfMonth)
     }
 
     // The budget period containing `day`: from the most recent payday (that day or
@@ -47,16 +58,5 @@ object DateRanges {
         val thisMonday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
         val lastMonday = thisMonday.minusWeeks(1)
         return DateRange(lastMonday, lastMonday.plusDays(6))
-    }
-
-    private fun thisMonth(today: LocalDate): DateRange {
-        val first = today.withDayOfMonth(1)
-        return DateRange(first, first.with(TemporalAdjusters.lastDayOfMonth()))
-    }
-
-    private fun lastMonth(today: LocalDate): DateRange {
-        val firstOfThisMonth = today.withDayOfMonth(1)
-        val firstOfLastMonth = firstOfThisMonth.minusMonths(1)
-        return DateRange(firstOfLastMonth, firstOfLastMonth.with(TemporalAdjusters.lastDayOfMonth()))
     }
 }

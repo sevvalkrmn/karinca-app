@@ -23,8 +23,10 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
@@ -80,9 +82,11 @@ class HomeViewModel @Inject constructor(
         } else {
             // Everything is rebuilt when the day changes: "bugün harcanan", the month
             // ranges and the budget period all hang off today's date.
-            currentDateFlow().flatMapLatest { today ->
-                val thisMonth = DateRanges.current(ComparisonPeriod.MONTH, today)
-                val lastMonth = DateRanges.previous(ComparisonPeriod.MONTH, today)
+            // "Month" here is the budget period (payday to payday), like everywhere else.
+            val payday = profileRepository.observe(uid).map { it?.incomeDayOfMonth ?: 1 }.distinctUntilChanged()
+            combine(currentDateFlow(), payday) { day, paydayOfMonth -> day to paydayOfMonth }.flatMapLatest { (today, paydayOfMonth) ->
+                val thisMonth = DateRanges.current(ComparisonPeriod.MONTH, today, paydayOfMonth)
+                val lastMonth = DateRanges.previous(ComparisonPeriod.MONTH, today, paydayOfMonth)
 
                 val balanceInfo = combine(
                     transactionRepository.observeAllTimeTotal(uid, CategoryKind.INCOME),

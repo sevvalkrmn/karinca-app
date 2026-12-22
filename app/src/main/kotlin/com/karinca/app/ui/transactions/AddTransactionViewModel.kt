@@ -3,6 +3,7 @@ package com.karinca.app.ui.transactions
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.karinca.app.data.local.CategoryKind
+import com.karinca.app.data.local.DefaultCategoryIds
 import com.karinca.app.data.local.RecurringDestination
 import com.karinca.app.data.local.ReferenceType
 import com.karinca.app.data.local.entity.CategoryEntity
@@ -65,6 +66,12 @@ sealed interface AddTransactionEvent {
     // A brand-new income needs the user to say whether it should count toward the
     // everyday spendable budget, or go straight into the Kumbara instead.
     data class ConfirmIncomeDestination(val amount: Double) : AddTransactionEvent
+    // A new "Maaş/Burs" income while the profile already adds the salary itself on
+    // incomeDayOfMonth: asked once, so it's only saved as a deliberate extra income.
+    data class ConfirmSalaryDuplicate(val incomeDayOfMonth: Int) : AddTransactionEvent
+    // "Maaş/Burs" can't be made recurring while the profile has a salary — every month
+    // it would be counted twice. Nothing is saved; the screen just explains.
+    data class SalaryRecurringBlocked(val incomeDayOfMonth: Int) : AddTransactionEvent
 }
 
 @HiltViewModel
@@ -111,6 +118,9 @@ class AddTransactionViewModel @Inject constructor(
     private var initialized = false
     private var pendingOverspendOverage: Double? = null
     private var pendingIncomeSave: PendingIncomeSave? = null
+    // Set once the user confirmed a "Maaş/Burs" income is an extra on top of the
+    // automatic salary; cleared whenever what's being saved changes.
+    private var salaryDuplicateConfirmed = false
 
     private data class PendingIncomeSave(val categoryId: String, val amount: Double)
 
@@ -141,11 +151,15 @@ class AddTransactionViewModel @Inject constructor(
         }
     }
 
-    fun onTypeChange(type: CategoryKind) = _uiState.update {
-        it.copy(type = type, selectedCategoryId = null, isRecurring = false)
+    fun onTypeChange(type: CategoryKind) {
+        salaryDuplicateConfirmed = false
+        _uiState.update { it.copy(type = type, selectedCategoryId = null, isRecurring = false) }
     }
 
-    fun onSelectCategory(categoryId: String) = _uiState.update { it.copy(selectedCategoryId = categoryId) }
+    fun onSelectCategory(categoryId: String) {
+        salaryDuplicateConfirmed = false
+        _uiState.update { it.copy(selectedCategoryId = categoryId) }
+    }
 
     fun onRecurringToggle(checked: Boolean) = _uiState.update { it.copy(isRecurring = checked) }
 
@@ -186,6 +200,19 @@ class AddTransactionViewModel @Inject constructor(
         viewModelScope.launch {
             // Only a brand-new one of either type can trigger these — editing an
             // existing transaction skips both, since it's already accounted for.
+            if (editingId == null && state.type == CategoryKind.INCOME && categoryId == DefaultCategoryIds.SALARY) {
+                val profile = profileRepository.get(uid)
+                if (profile != null && profile.regularMonthlyIncome > 0.0) {
+                    if (state.isRecurring) {
+                        _events.emit(AddTransactionEvent.SalaryRecurringBlocked(profile.incomeDayOfMonth))
+                        return@launch
+                    }
+                    if (!salaryDuplicateConfirmed) {
+                        _events.emit(AddTransactionEvent.ConfirmSalaryDuplicate(profile.incomeDayOfMonth))
+                        return@launch
+                    }
+                }
+            }
             if (editingId == null && state.type == CategoryKind.INCOME) {
                 pendingIncomeSave = PendingIncomeSave(categoryId, amount)
                 _events.emit(AddTransactionEvent.ConfirmIncomeDestination(amount))
@@ -230,6 +257,25 @@ class AddTransactionViewModel @Inject constructor(
         val amount = state.amountText.replace(',', '.').toDoubleOrNull() ?: return
         pendingOverspendOverage = null
         viewModelScope.launch { performSave(uid, categoryId, amount, state.type, overageToWithdraw = overage) }
+    }
+
+    // "Kumbara'ya dokunmadan kaydet": the expense is recorded as it really happened,
+    // nothing is taken from the Kumbara (for an edit, what it drew is given back), and
+    // Harcanabilir is allowed to go below zero — honest, rather than an unlogged expense.
+    fun confirmSaveWithoutKumbara() {
+        if (pendingOverspendOverage == null) return
+        val state = uiState.value
+        val uid = userId ?: return
+        val categoryId = state.selectedCategoryId ?: return
+        val amount = state.amountText.replace(',', '.').toDoubleOrNull() ?: return
+        pendingOverspendOverage = null
+        viewModelScope.launch { performSave(uid, categoryId, amount, state.type, overageToWithdraw = 0.0) }
+    }
+
+    // The user confirmed this "Maaş/Burs" income is an extra one — continue the save.
+    fun confirmSalaryDuplicate() {
+        salaryDuplicateConfirmed = true
+        save()
     }
 
     fun dismissOverspendWarning() {
