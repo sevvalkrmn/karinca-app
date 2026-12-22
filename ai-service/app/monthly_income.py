@@ -71,7 +71,10 @@ def process_monthly_income(
                 if is_limit and reference_amount is not None:
                     period_start = clamp_day(sub_month(month), payday_dom)
                     spent = gateway.fetch_total_expense(user_id, period_start, payday - timedelta(days=1))
-                    leftover = max(reference_amount - spent, 0.0)
+                    # Capped at the salary: a limit set above it (allowed, with only a
+                    # warning) must never sweep money the user never had — the excess
+                    # would push Harcanabilir below zero.
+                    leftover = max(min(reference_amount, income) - spent, 0.0)
                     if leftover > 0:
                         gateway.ensure_piggy_bank_entry(
                             _entry_id(user_id, "monthly_leftover", month), user_id, leftover, "monthly_leftover"

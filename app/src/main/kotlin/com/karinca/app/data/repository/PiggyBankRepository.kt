@@ -78,14 +78,23 @@ class PiggyBankRepository @Inject constructor(
     // the original withdrawal is never edited or removed). A no-op for the vast
     // majority of deletions, which never withdrew anything, and safe to call twice
     // (checks for an existing reversal first).
+    // Nets every withdrawal against every reversal for the transaction, so it also
+    // undoes a withdrawal re-taken after an edit, and stays a no-op once nothing is out.
     suspend fun reverseOverspendWithdrawalIfAny(userId: String, transactionId: String) {
-        val entries = piggyBankEntryDao.getByTransactionId(transactionId)
-        val withdrawal = entries.firstOrNull { it.reason == PiggyBankEntryReason.OVERSPEND_WITHDRAWAL } ?: return
-        val alreadyReversed = entries.any { it.reason == PiggyBankEntryReason.OVERSPEND_REVERSAL }
-        if (alreadyReversed) return
-
-        insertEntry(userId, -withdrawal.amount, PiggyBankEntryReason.OVERSPEND_REVERSAL, transactionId)
+        val outstanding = overspendWithdrawnFor(transactionId)
+        if (outstanding <= 0.0) return
+        insertEntry(userId, outstanding, PiggyBankEntryReason.OVERSPEND_REVERSAL, transactionId)
     }
+
+    // How much Kumbara money this expense currently holds (withdrawals minus reversals),
+    // as a positive amount; 0 if it never drew any or it was all given back.
+    suspend fun overspendWithdrawnFor(transactionId: String): Double =
+        -piggyBankEntryDao.getByTransactionId(transactionId)
+            .filter {
+                it.reason == PiggyBankEntryReason.OVERSPEND_WITHDRAWAL ||
+                    it.reason == PiggyBankEntryReason.OVERSPEND_REVERSAL
+            }
+            .sumOf { it.amount }
 
     // ---- Goal compartments ----
     // Callers (GoalRepository) validate amounts and wrap multi-row moves in one DB

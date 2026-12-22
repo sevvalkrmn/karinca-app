@@ -141,6 +141,13 @@ class IncomeJobTest(unittest.TestCase):
         self.assertEqual(gw.piggy_by_reason("monthly_leftover"), [20_000])
         self.assertEqual(gw.last_income_month["u1"], date(2026, 12, 1))
 
+    def test_limit_above_salary_never_sweeps_more_than_was_left(self):
+        # Salary 10k, limit 12k, spent 3k: only 7k is really left, not 9k.
+        gw = FakeGateway([profile("2026-11-01", income=10_000.0, limit=12_000.0)], expenses=[("u1", date(2026, 11, 10), 3_000)])
+        process_monthly_income(gw, today=date(2026, 12, 1))
+        self.assertEqual(gw.piggy_by_reason("monthly_leftover"), [7_000])
+        self.assertEqual(gw.piggy_by_reason("salary_limit_diff"), [])
+
     def test_payday_31_lands_on_the_last_day_of_short_months(self):
         gw = FakeGateway([profile("2027-01-01", payday=31)])
         process_monthly_income(gw, today=date(2027, 2, 28))
@@ -181,6 +188,13 @@ class RecurringJobTest(unittest.TestCase):
         # Created (and logged by hand) on 10 Nov: a daily run on 21 Nov must not add a second November one.
         gw = FakeGateway(recurring=[self.payment()])
         process_recurring_payments(gw, today=date(2026, 11, 21))
+        self.assertEqual(gw.transactions, {})
+
+    def test_created_just_after_midnight_on_the_1st_is_this_months(self):
+        # 1 Dec 00:30 in Istanbul is still 30 Nov in UTC; the hand-logged December
+        # occurrence must not be created again.
+        gw = FakeGateway(recurring=[self.payment(day_of_month=1, created_at="2026-11-30T21:30:00+00:00")])
+        process_recurring_payments(gw, today=date(2026, 12, 2))
         self.assertEqual(gw.transactions, {})
 
     def test_not_created_before_its_day(self):
