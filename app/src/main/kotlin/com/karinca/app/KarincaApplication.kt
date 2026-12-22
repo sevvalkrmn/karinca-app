@@ -7,6 +7,7 @@ import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.work.Configuration
 import com.karinca.app.data.sync.SyncScheduler
+import com.karinca.app.notification.NudgeScheduler
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 
@@ -18,6 +19,9 @@ class KarincaApplication : Application(), Configuration.Provider {
 
     @Inject
     lateinit var syncScheduler: SyncScheduler
+
+    @Inject
+    lateinit var nudgeScheduler: NudgeScheduler
 
     override val workManagerConfiguration: Configuration
         get() = Configuration.Builder()
@@ -32,6 +36,7 @@ class KarincaApplication : Application(), Configuration.Provider {
         super.onCreate()
 
         syncScheduler.schedulePeriodic()
+        nudgeScheduler.schedulePeriodic()
 
         // This is what makes multi-device usage feel current: without it, a change made
         // on one phone only reaches another phone whenever the 15-minute periodic backstop

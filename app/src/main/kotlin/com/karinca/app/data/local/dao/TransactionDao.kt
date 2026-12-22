@@ -6,6 +6,7 @@ import androidx.room.Upsert
 import com.karinca.app.data.local.CategoryKind
 import com.karinca.app.data.local.entity.TransactionEntity
 import kotlinx.coroutines.flow.Flow
+import java.time.Instant
 import java.time.LocalDate
 
 data class CategoryTotal(
@@ -30,6 +31,41 @@ interface TransactionDao {
         """
     )
     fun observeBetween(userId: String, from: LocalDate, to: LocalDate): Flow<List<TransactionEntity>>
+
+    // ---- Notification rules (NudgeWorker) ----
+
+    // Spending split by origin for the pace forecast: `sources` lists the "fixed" ones
+    // (automatic recurring payments, onboarding's already-spent); a manual entry has none.
+    @Query(
+        """
+        SELECT COALESCE(SUM(amount), 0) FROM transactions
+        WHERE userId = :userId AND type = :type AND deletedAt IS NULL AND occurredAt BETWEEN :from AND :to
+            AND source IN (:sources)
+        """
+    )
+    suspend fun totalWithSources(userId: String, type: CategoryKind, from: LocalDate, to: LocalDate, sources: List<String>): Double
+
+    @Query(
+        """
+        SELECT COALESCE(SUM(amount), 0) FROM transactions
+        WHERE userId = :userId AND type = :type AND deletedAt IS NULL AND occurredAt BETWEEN :from AND :to
+            AND (source IS NULL OR source NOT IN (:sources))
+        """
+    )
+    suspend fun totalWithoutSources(userId: String, type: CategoryKind, from: LocalDate, to: LocalDate, sources: List<String>): Double
+
+    // When the user last logged something themselves (auto-created rows have a source).
+    @Query("SELECT MAX(createdAt) FROM transactions WHERE userId = :userId AND source IS NULL AND deletedAt IS NULL")
+    suspend fun lastUserLoggedAt(userId: String): Instant?
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM transactions
+        WHERE userId = :userId AND type = :type AND source IS NULL AND deletedAt IS NULL
+            AND occurredAt BETWEEN :from AND :to
+        """
+    )
+    suspend fun countUserLogged(userId: String, type: CategoryKind, from: LocalDate, to: LocalDate): Int
 
     @Query("SELECT * FROM transactions WHERE id = :id")
     suspend fun get(id: String): TransactionEntity?
