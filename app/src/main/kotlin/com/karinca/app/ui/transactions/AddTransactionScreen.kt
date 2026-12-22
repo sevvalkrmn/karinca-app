@@ -86,6 +86,8 @@ fun AddTransactionScreen(
     var showDeleteConfirm by remember { mutableStateOf(false) }
     var pendingOverage by remember { mutableStateOf<Double?>(null) }
     var pendingIncomeAmount by remember { mutableStateOf<Double?>(null) }
+    var salaryDuplicatePayday by remember { mutableStateOf<Int?>(null) }
+    var salaryRecurringBlockedPayday by remember { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(transactionId, presetCategoryId) {
         viewModel.initialize(transactionId, presetCategoryId)
@@ -96,6 +98,8 @@ fun AddTransactionScreen(
                 AddTransactionEvent.Saved, AddTransactionEvent.Deleted -> onSaved()
                 is AddTransactionEvent.ConfirmOverspend -> pendingOverage = event.kumbaraWithdrawal
                 is AddTransactionEvent.ConfirmIncomeDestination -> pendingIncomeAmount = event.amount
+                is AddTransactionEvent.ConfirmSalaryDuplicate -> salaryDuplicatePayday = event.incomeDayOfMonth
+                is AddTransactionEvent.SalaryRecurringBlocked -> salaryRecurringBlockedPayday = event.incomeDayOfMonth
             }
         }
     }
@@ -308,10 +312,32 @@ fun AddTransactionScreen(
                     viewModel.confirmSaveDespiteOverspend()
                     pendingOverage = null
                 },
+                onSaveWithoutKumbara = {
+                    viewModel.confirmSaveWithoutKumbara()
+                    pendingOverage = null
+                },
                 onDismiss = {
                     viewModel.dismissOverspendWarning()
                     pendingOverage = null
                 },
+            )
+        }
+
+        salaryDuplicatePayday?.let { payday ->
+            SalaryDuplicateDialog(
+                incomeDayOfMonth = payday,
+                onAddAnyway = {
+                    salaryDuplicatePayday = null
+                    viewModel.confirmSalaryDuplicate()
+                },
+                onDismiss = { salaryDuplicatePayday = null },
+            )
+        }
+
+        salaryRecurringBlockedPayday?.let { payday ->
+            SalaryRecurringBlockedDialog(
+                incomeDayOfMonth = payday,
+                onDismiss = { salaryRecurringBlockedPayday = null },
             )
         }
 
@@ -336,7 +362,12 @@ fun AddTransactionScreen(
 }
 
 @Composable
-private fun OverspendWarningDialog(overage: Double, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+private fun OverspendWarningDialog(
+    overage: Double,
+    onConfirm: () -> Unit,
+    onSaveWithoutKumbara: () -> Unit,
+    onDismiss: () -> Unit,
+) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
@@ -364,8 +395,51 @@ private fun OverspendWarningDialog(overage: Double, onConfirm: () -> Unit, onDis
             Button(onClick = onConfirm) { Text("Devam Et") }
         },
         dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Vazgeç") }
+            // AlertDialog lays its buttons out in a flow row, so the three wrap on
+            // narrow screens instead of clipping.
+            Row {
+                TextButton(onClick = onDismiss) { Text("Vazgeç") }
+                // TODO(copy): placeholder label — the user writes the final text.
+                TextButton(onClick = onSaveWithoutKumbara) { Text("Kumbara'ya dokunmadan kaydet") }
+            }
         },
+    )
+}
+
+// TODO(copy): every string in the two dialogs below is a placeholder — the user
+// writes the final text (and may want a design for them).
+@Composable
+private fun SalaryDuplicateDialog(incomeDayOfMonth: Int, onAddAnyway: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Maaşın zaten otomatik ekleniyor", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+        text = {
+            Text(
+                "Maaşın her ayın $incomeDayOfMonth. günü otomatik ekleniyor. Bu bir ek gelirse yine de ekleyebilirsin.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        },
+        confirmButton = { Button(onClick = onAddAnyway) { Text("Ek gelir olarak yine de ekle") } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Vazgeç") } },
+    )
+}
+
+@Composable
+private fun SalaryRecurringBlockedDialog(incomeDayOfMonth: Int, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Maaşın zaten her ay ekleniyor", textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) },
+        text = {
+            Text(
+                "Maaşın her ayın $incomeDayOfMonth. günü otomatik ekleniyor; tekrar eden gelir yaparsan iki kez sayılır. Maaşın değiştiyse Profil'den güncelleyebilirsin.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        },
+        confirmButton = { Button(onClick = onDismiss) { Text("Tamam") } },
     )
 }
 

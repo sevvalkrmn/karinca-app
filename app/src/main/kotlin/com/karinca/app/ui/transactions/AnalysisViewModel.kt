@@ -6,14 +6,18 @@ import com.karinca.app.data.local.CategoryKind
 import com.karinca.app.data.local.entity.CategoryEntity
 import com.karinca.app.data.repository.AuthRepository
 import com.karinca.app.data.repository.CategoryRepository
+import com.karinca.app.data.repository.ProfileRepository
 import com.karinca.app.data.repository.TransactionRepository
+import com.karinca.app.ui.currentDateFlow
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import javax.inject.Inject
 
@@ -48,19 +52,30 @@ class AnalysisViewModel @Inject constructor(
     authRepository: AuthRepository,
     categoryRepository: CategoryRepository,
     transactionRepository: TransactionRepository,
+    profileRepository: ProfileRepository,
 ) : ViewModel() {
 
     private val userId = authRepository.currentUserIdOrNull()
     private val _period = MutableStateFlow(ComparisonPeriod.WEEK)
 
-    val uiState: StateFlow<AnalysisUiState> = _period
-        .flatMapLatest { period ->
+    private data class Query(val period: ComparisonPeriod, val today: java.time.LocalDate, val payday: Int)
+
+    // "Ay" is the payday-to-payday budget period, so it matches Home's budget % and
+    // the limit; re-queried when the period, the day or the payday changes.
+    private val payday = userId?.let { uid ->
+        profileRepository.observe(uid).map { it?.incomeDayOfMonth ?: 1 }.distinctUntilChanged()
+    } ?: flowOf(1)
+
+    val uiState: StateFlow<AnalysisUiState> = combine(_period, currentDateFlow(), payday) { period, today, payday ->
+        Query(period, today, payday)
+    }
+        .flatMapLatest { (period, today, payday) ->
             val uid = userId
             if (uid == null) {
                 flowOf(AnalysisUiState(period = period, isLoading = false))
             } else {
-                val current = DateRanges.current(period)
-                val previous = DateRanges.previous(period)
+                val current = DateRanges.current(period, today, payday)
+                val previous = DateRanges.previous(period, today, payday)
                 combine(
                     categoryRepository.observeSelectable(uid),
                     transactionRepository.observeCategoryTotals(uid, CategoryKind.EXPENSE, current.from, current.to),
