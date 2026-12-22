@@ -1,6 +1,5 @@
 package com.karinca.app.ui.consent
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,6 +10,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
@@ -143,14 +144,15 @@ private fun ConsentItem(
     ) {
         Row(
             modifier = Modifier
-                .clickable { onCheckedChange(!checked) }
+                .toggleable(value = checked, role = Role.Checkbox, onValueChange = onCheckedChange)
                 .padding(12.dp),
             verticalAlignment = Alignment.Top,
         ) {
             // onCheckedChange = null: the checkbox is purely a visual indicator here —
-            // the surrounding Row's clickable is the single source of truth for toggling,
+            // the surrounding Row's toggleable is the single source of truth for toggling,
             // so tapping anywhere on the card (not just the tiny checkbox) works, without
-            // double-toggling from two independent click handlers firing on one tap.
+            // double-toggling from two independent click handlers firing on one tap. The
+            // Row's toggleable(role = Checkbox) is what lets TalkBack read checked/unchecked.
             Checkbox(checked = checked, onCheckedChange = null)
             Spacer(Modifier.width(8.dp))
             Column(modifier = Modifier.padding(top = 12.dp)) {

@@ -5,7 +5,6 @@ package com.karinca.app.ui.onboarding
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,6 +53,11 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -134,7 +140,13 @@ fun OnboardingScreen(
 
 @Composable
 private fun StepProgressRow(step: OnboardingStep, modifier: Modifier = Modifier) {
-    Row(modifier = modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+    val current = onboardingSteps.indexOf(step) + 1
+    Row(
+        modifier = modifier.fillMaxWidth().semantics {
+            progressBarRangeInfo = ProgressBarRangeInfo(current.toFloat(), 0f..onboardingSteps.size.toFloat())
+        },
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
         onboardingSteps.forEach { s ->
             val filled = s.ordinal <= step.ordinal
             Box(
@@ -178,7 +190,7 @@ private fun IncomeStep(uiState: OnboardingUiState, onIncomeChange: (String) -> U
         Text(
             "Aylık Geliriniz",
             style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { heading() },
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -232,7 +244,7 @@ private fun LimitStep(
         Text(
             "Harcama Limitiniz",
             style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { heading() },
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -356,7 +368,7 @@ private fun AlreadySpentStep(
         Text(
             "Bu Ay Ne Kadar Harcadın?",
             style = MaterialTheme.typography.headlineMedium,
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier.fillMaxWidth().semantics { heading() },
         )
         Spacer(Modifier.height(8.dp))
         Text(
@@ -439,7 +451,7 @@ private fun CoachToneStep(uiState: OnboardingUiState, onToneChange: (CoachTone) 
     Text(
         "Koçluk Tarzı",
         style = MaterialTheme.typography.headlineMedium,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().semantics { heading() },
     )
     Spacer(Modifier.height(8.dp))
     Text(
@@ -450,7 +462,7 @@ private fun CoachToneStep(uiState: OnboardingUiState, onToneChange: (CoachTone) 
     )
     Spacer(Modifier.height(24.dp))
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth()) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxWidth().selectableGroup()) {
         coachToneOptions.forEach { option ->
             val selected = uiState.coachTone == option.tone
             // Same white card for every state — the alpha-blended tint previously used for
@@ -463,7 +475,7 @@ private fun CoachToneStep(uiState: OnboardingUiState, onToneChange: (CoachTone) 
                 shadowElevation = 1.dp,
                 modifier = Modifier
                     .fillMaxWidth()
-                    // Clip before border/clickable so the press ripple is cropped to the
+                    // Clip before border/selectable so the press ripple is cropped to the
                     // rounded card instead of drawing as a sharp-cornered rectangle over it.
                     .clip(RoundedCornerShape(16.dp))
                     .border(
@@ -471,7 +483,7 @@ private fun CoachToneStep(uiState: OnboardingUiState, onToneChange: (CoachTone) 
                         color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                         shape = RoundedCornerShape(16.dp),
                     )
-                    .clickable { onToneChange(option.tone) },
+                    .selectable(selected = selected, onClick = { onToneChange(option.tone) }, role = Role.RadioButton),
             ) {
                 Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -487,7 +499,7 @@ private fun CoachToneStep(uiState: OnboardingUiState, onToneChange: (CoachTone) 
                         Text(option.title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Bold)
                         Text(option.description, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    RadioButton(selected = selected, onClick = { onToneChange(option.tone) })
+                    RadioButton(selected = selected, onClick = null)
                 }
             }
         }
